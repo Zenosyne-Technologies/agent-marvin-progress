@@ -1,13 +1,24 @@
 // A validator's verdict is its reserved `VERDICT:` line (validation-agent.md owns it), read
 // exactly as the kit's SubagentStop gate counts it (scripts/marvin-subagent-gate.sh): lines
 // between ``` / ~~~ fences are skipped, trailing blanks and CR are ignored, and there must be
-// exactly one `VERDICT:` line, strictly `VERDICT: PASS|FAIL|NOTES`. Anything else is no verdict.
+// exactly one `VERDICT:` line, strictly one of the gate's own values: PASS|FAIL for the
+// completion and security validators, PASS|NOTES for the visual one (advisory, it never
+// fails a task). Anything else is no verdict. With no gate given, any of the three is read.
+
+import type { Gate } from 'marvin'
 
 export type VerdictValue = 'PASS' | 'FAIL' | 'NOTES'
 
+const VALUES: Partial<Record<Gate, readonly VerdictValue[]>> = {
+  'validate-completion': ['PASS', 'FAIL'],
+  'validate-security': ['PASS', 'FAIL'],
+  'validate-visual': ['PASS', 'NOTES'],
+}
+
 const STRICT = /^VERDICT: (PASS|FAIL|NOTES)$/
 
-export function parseVerdict(text: string): VerdictValue | null {
+export function parseVerdict(text: string, gate?: Gate | null): VerdictValue | null {
+  const allowed: readonly VerdictValue[] = (gate ? VALUES[gate] : undefined) ?? ['PASS', 'FAIL', 'NOTES']
   let isFenced = false
   let seen = 0
   let value: VerdictValue | null = null
@@ -19,7 +30,8 @@ export function parseVerdict(text: string): VerdictValue | null {
     if (isFenced || !raw.startsWith('VERDICT:')) continue
     seen++
     const m = STRICT.exec(raw.replace(/[ \t\r]+$/, ''))
-    value = m ? (m[1] as VerdictValue) : null
+    const v = m ? (m[1] as VerdictValue) : null
+    value = v && allowed.includes(v) ? v : null
   }
   return seen === 1 ? value : null
 }

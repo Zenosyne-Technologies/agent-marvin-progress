@@ -3,6 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import { gateStrip, mergeFlow, taskStates } from './flow'
+import { parseVerdict } from './verdict'
 
 const PLUGIN = 'marvin-progress'
 const PROGRESS = 'mcp__marvin-progress__progress'
@@ -187,4 +188,60 @@ test('verdict: visual NOTES is advisory, never blocking', async ($, on) => {
   ] as never
   expect(taskStates(runs, null)[0]).toMatchObject({ key: 'K-1', gate: 'validate-visual', status: 'passed' })
   expect(gateStrip(runs, 'K-1')).toContain('visual △')
+})
+
+// The visual validator is advisory: its values are PASS|NOTES, so a FAIL (which the kit gate
+// lets through on its re-fire) is no verdict and never sends the task back to build.
+test('verdict: visual FAIL never bounces', async ($, on) => {
+  world(on)
+  for (const [i, name] of ['developer', 'validator-completion', 'validator-security', 'validator-visual'].entries()) {
+    await spawn($, `marvin:${name}`, brief('AOS-12', name))
+    await complete($, `a${i + 1}`, name === 'validator-visual' ? 'Looks off.\nVERDICT: FAIL' : name === 'developer' ? 'Built.' : 'ok\nVERDICT: PASS')
+  }
+  expect(parseVerdict('VERDICT: FAIL', 'validate-visual')).toBeNull()
+  for (const surface of SURFACES) {
+    const pane = await drawn($, surface, PANE)
+    expect(pane).toContain('security ✓ › visual ? › document ○')
+    expect(pane).toContain('verdict ?')
+    const band = await drawn($, surface, BAND)
+    expect(band).toContain('AOS-12 › validate-visual')
+    expect(band).not.toContain('✗')
+  }
+})
+
+// Completion and security say PASS|FAIL: a NOTES from them is no verdict, never a pass.
+test('verdict: completion NOTES is ?', async ($, on) => {
+  world(on)
+  await spawn($, 'marvin:developer', brief('AOS-12', 'developer'))
+  await complete($, 'a1', 'Built.')
+  await spawn($, 'marvin:validator-completion', brief('AOS-12', 'validator-completion'))
+  await complete($, 'a2', 'Some notes.\nVERDICT: NOTES')
+  expect(parseVerdict('VERDICT: NOTES', 'validate-completion')).toBeNull()
+  expect(parseVerdict('VERDICT: NOTES', 'validate-security')).toBeNull()
+  expect(parseVerdict('VERDICT: NOTES', 'validate-visual')).toBe('NOTES')
+  expect(parseVerdict('VERDICT: FAIL', 'validate-security')).toBe('FAIL')
+  for (const surface of SURFACES) {
+    const pane = await drawn($, surface, PANE)
+    expect(pane).toContain('build ✓ › completion ? › security ○')
+    expect(pane).toContain('verdict ?')
+    expect(await drawn($, surface, BAND)).toContain('AOS-12 › validate-completion')
+  }
+})
+
+// A validator whose turn ended in an error carries no verdict, whatever its text: the row
+// shows the error, the task stays where the spawn put it, and nothing bounces.
+test('verdict: errored validator changes no task state', async ($, on) => {
+  world(on)
+  await spawn($, 'marvin:developer', brief('AOS-12', 'developer'))
+  await complete($, 'a1', 'Built.')
+  await spawn($, 'marvin:validator-completion', brief('AOS-12', 'validator-completion'))
+  await complete($, 'a2', 'VERDICT: FAIL', 'error')
+  for (const surface of SURFACES) {
+    const pane = await drawn($, surface, PANE)
+    expect(pane).toContain('build ✓ › completion ? › security ○')
+    expect(pane).toContain('error')
+    const band = await drawn($, surface, BAND)
+    expect(band).toContain('AOS-12 › validate-completion')
+    expect(band).not.toContain('✗')
+  }
 })

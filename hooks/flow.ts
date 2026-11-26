@@ -139,12 +139,15 @@ const roundOf = (runs: readonly AgentRun[]): Pick<TaskState, 'round' | 'rung' | 
   return { round: attempt ?? builds.length, ...(rung ? { rung } : {}), ...(attempt !== undefined ? { attempt } : {}) }
 }
 
-// What a finished run says about its gate; null = says nothing (no verdict, or still running).
+// What a finished run says about its gate; null = says nothing. A validator says something
+// only through its verdict: an errored run, a missing or out-of-set verdict, says nothing, and
+// the visual validator (advisory) can only pass.
 const outcome = (r: AgentRun): 'passed' | 'failed' | 'running' | null => {
   if (r.status === 'running') return 'running'
-  if (r.status === 'failed') return 'failed'
-  if (!r.gate || !isValidator(r.gate)) return 'passed'
-  if (r.verdict === 'PASS' || r.verdict === 'NOTES') return 'passed'
+  if (!r.gate || !isValidator(r.gate)) return r.status === 'failed' ? 'failed' : 'passed'
+  if (r.status === 'failed') return null
+  if (r.verdict === 'PASS') return 'passed'
+  if (r.gate === 'validate-visual') return r.verdict === 'NOTES' ? 'passed' : null
   if (r.verdict === 'FAIL') return 'failed'
   return null
 }
@@ -161,8 +164,8 @@ export function taskStates(runs: readonly AgentRun[], flow: Flow | null): TaskSt
     const last = g.at(-1)
     const gate: Gate = last?.gate ?? 'build'
     const status = (last && outcome(last)) ?? 'running'
-    // FAIL bounces the task to build.
-    if (status === 'failed' && isValidator(gate)) return { key: k, gate: 'build', ...r, status: 'failed' }
+    // A parsed FAIL (completion or security only) bounces the task to build.
+    if (status === 'failed' && isValidator(gate) && gate !== 'validate-visual') return { key: k, gate: 'build', ...r, status: 'failed' }
     return { key: k, gate, ...r, status }
   })
 }
@@ -191,9 +194,12 @@ const SHORT: Record<Gate, string> = {
 const markOf = (r: AgentRun | undefined): string => {
   if (!r) return MARK.pending
   if (r.status === 'running') return MARK.running
-  if (r.status === 'failed' || r.verdict === 'FAIL') return MARK.failed
-  if (r.gate && isValidator(r.gate)) return r.verdict === 'PASS' ? MARK.passed : r.verdict === 'NOTES' ? MARK.notes : MARK.unknown
-  return MARK.passed
+  if (r.gate && isValidator(r.gate)) {
+    // The strip reads the task's outcome: an errored or verdict-less validator is `?`.
+    const said = outcome(r)
+    return said === 'failed' ? MARK.failed : said === null ? MARK.unknown : r.verdict === 'NOTES' ? MARK.notes : MARK.passed
+  }
+  return r.status === 'failed' ? MARK.failed : MARK.passed
 }
 
 /** `build ✓ › completion ✓ › security ● › document ○`, over the current round; visual only when it ran (advisory). */

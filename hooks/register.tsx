@@ -299,8 +299,10 @@ export const register: Register = (on, options) => {
         if (a.agentId !== agentId) return a
         // A run whose steps went unseen still gets the turn's own sum.
         const fallback = a.steps === 0 && e.usage
-        // A validator's verdict is its VERDICT line; none, or a malformed one, is `?`.
-        const verdict = a.gate?.startsWith('validate-') ? (parseVerdict(text ?? '') ?? '?') : undefined
+        // A validator's verdict is its VERDICT line, in its gate's own values; anything else is `?`.
+        // A run that ended in an error carries no verdict, whatever its text says.
+        const isValidatorRun = !!a.gate?.startsWith('validate-')
+        const verdict = isValidatorRun ? (e.reason === 'answer' ? (parseVerdict(text ?? '', a.gate) ?? '?') : '?') : undefined
         return {
           ...a,
           status: e.reason === 'answer' ? 'done' : 'failed',
