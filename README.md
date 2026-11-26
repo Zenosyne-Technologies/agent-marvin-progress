@@ -23,7 +23,7 @@ The orchestrator reports the plan; the runs show where each task stands.
 ## Tools it adds
 
 - `mcp__marvin-progress__progress`: the flow model above.
-- `mcp__marvin-progress__step`: a worker reports its own steps (`done`, `total`, `note`). A worker that does not report shows its context fill in grey instead. The tool is listed up front rather than behind ToolSearch.
+- `mcp__marvin-progress__step`: a worker reports its own steps (`done`, `total`, `note`). A worker that does not report shows its context fill in grey instead. The tool is listed up front rather than behind ToolSearch, and every `marvin:*` subagent's brief gets the one-line reporting instruction appended at spawn (marvin's published `step_text`, else a built-in copy; skipped when the brief already names the tool, never added to other subagents).
 
 Cost is a rough estimate from token counts, not a bill. Prices come from the `pricing` table of the companion `token-telemetry` plugin (`$TOKEN_TELEMETRY_DB`, else `~/.claude/telemetry/usage.db`): per model the longest matching prefix, the row with the latest `effective_from` not in the future, cache writes at the 1-hour rate when the row has one. The table is read once a day (cached in the mod's store) and never blocks the session start; until it is read, or when it is missing or busy, the built-in table in `hooks/pricing.ts` is used. The pane says which prices it used next to the total: `est. (rates 2026-11-20)`, `est. (seed rates)` or `est. (built-in rates)`. A model the table has no row for is priced from the built-in table. Haiku 5.5 requests with a prompt over 100,000 tokens (input + cache reads + cache writes) pay the long-prompt rates (0.5 / 2.5 / 0.05 / 1 USD per million) on both paths.
 

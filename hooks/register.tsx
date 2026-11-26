@@ -10,6 +10,7 @@ import { registerPane } from './pane'
 import { costOf, loadRates } from './pricing'
 import { gateOf, knownLists, parseRunPath } from './runpath'
 import { PANEL_DEFAULT, PRICING_DEFAULT, autoOpen, detectLang, marvinSession, openPane, refreshRegistry, setLang, togglePane, tr } from './state'
+import { STEP_TOOL, withStep } from './step'
 import { parseVerdict } from './verdict'
 
 const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
@@ -20,14 +21,6 @@ const pricing = atom({ plugin: 'marvin-progress', key: 'pricing' } as const, PRI
 const inflight = atom({ plugin: 'marvin-progress', key: 'inflight' } as const, 0)
 
 const TOOL = 'mcp__marvin-progress__progress'
-const STEP_TOOL = 'mcp__marvin-progress__step'
-// The step-reporting line appended to a worker's brief at spawn. Its re-keying to every
-// `marvin:*` brief, with the contract's STEP_TEXT, is a later task; until then it is inert.
-const STEP_BRIEF = `
-
-Progress reporting: before any other work, call \`${STEP_TOOL}\` with \`total\` (your plan in 3-8 steps) and \`done: 0\`; call it again with \`done\` and a few-word \`note\` as each step finishes. It only draws a progress bar.`
-const STEP_APPEND = false
-
 const isMarvinType = (type: string): boolean => /^marvin:/.test(type)
 
 // The `progress` tool's description reaches the model; its when-to-call sentence is
@@ -115,7 +108,7 @@ export const register: Register = (on, options) => {
       description:
         'For Marvin workers: report progress on your own task to the agents panel. ' +
         'Right after reading the brief, call it with `total` (your plan in 3-8 steps) and `done: 0`; ' +
-        'call it again as each step finishes. Cheap and silent: it only draws a bar.',
+        'call it again as each step finishes. Cheap and silent: it only draws a bar, is progress-only, and is never part of your final message.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -208,8 +201,10 @@ export const register: Register = (on, options) => {
   })
 
   on('agent.spawn', async ($, e, next) => {
-    const isUnbriefed = STEP_APPEND && isMarvinType(e.subagentType) && !e.prompt.includes(STEP_TOOL)
-    const started = await next(isUnbriefed ? { ...e, prompt: e.prompt + STEP_BRIEF } : e)
+    // Every `marvin:*` brief gets the step-reporting text (registry's, else the built-in).
+    // The registry is read before the spawn so a late-published text is the one appended.
+    const regBefore = await refreshRegistry($)
+    const started = await next(isMarvinType(e.subagentType) ? { ...e, prompt: withStep(e.prompt, regBefore) } : e)
     if (started.deny !== undefined) return started
 
     const reg = await refreshRegistry($)
