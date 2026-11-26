@@ -97,6 +97,39 @@ export type Panel = {
 /** Whether the session is one Marvin's run-state hooks serve (`null` until checked). */
 export type Session = { isMarvin: boolean | null }
 
+/**
+ * A session's status file, `<its git-dir>/marvin-progress.json`: written by every Marvin
+ * session's mod, read by a fleet master's. Every string is capped (titles and `blocked`
+ * at 120); no prompts, no transcript text, no run-report contents, no question bodies.
+ */
+export type Snapshot = {
+  v: 1
+  session_id: string
+  updated: number
+  epic?: { key: string; title: string }
+  tasks: { done: number; total: number }
+  active?: { key: string; gate: Gate | null; round: string; verdict?: string }
+  /** Running personas with their resolved costume slugs. */
+  crew: { persona: string; avatar: string }[]
+  /** The agents pane's rows, newest 30. */
+  agents: AgentRun[]
+  ctx_pct: number
+  est_cost_usd: number
+  rate_label: string
+  state: 'working' | 'idle' | 'waiting'
+  /** The blocking prompt's header line (a question or plan approval, or `permission: <tool>`). */
+  blocked?: string
+}
+
+/** One child epic as a fleet master sees it: no data (`snapshot` null) when the marker has no status file. */
+export type FleetRow = { epic: string; snapshot: Snapshot | null; stale: boolean; questions: number }
+
+/** The master's view of its children, polled every 5 s; `dropped` names what failed a guard, once each. */
+export type Fleet = { isMaster: boolean; rows: FleetRow[]; dropped: string[]; expanded: string | null }
+
+/** The main loop as the status file reports it: context fill, a turn in progress, a blocking prompt. */
+export type MainLoop = { ctxPct: number; isBusy: boolean; blocked: string | null; blockedBy: 'question' | 'permission' | null }
+
 declare module 'claude-code' {
   interface PluginState {
     'marvin-progress': {
@@ -108,6 +141,8 @@ declare module 'claude-code' {
       session: Session
       /** `marvin:*` Agent calls between the tool call and the spawn (the band's safety net). */
       inflight: number
+      fleet: Fleet
+      main: MainLoop
     }
   }
 }

@@ -3,6 +3,9 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { AgentRun, Pricing, RunLink } from '../types'
 import { registerBand } from './band'
+import { registerFleetPane } from './fleet/pane'
+import { startReader } from './fleet/reader'
+import { changed, noteMainEnd, noteMainStep, registerWriter, startWriter } from './fleet/writer'
 import { norm, windowOf } from './draw'
 import { mergeFlow } from './flow'
 import type { ProgressInput } from './flow'
@@ -68,6 +71,9 @@ const linkOf = (link: RunLink | null, gate: AgentRun['gate'], list: readonly Age
 }
 
 export const register: Register = (on, options) => {
+  // First, so the fleet writer's hooks are outermost: each sees the state the others left.
+  registerWriter(on)
+
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     setLang(await detectLang($, options.language))
@@ -127,7 +133,7 @@ export const register: Register = (on, options) => {
     })
     await $.command.register({
       name: 'marvin-fleet',
-      description: 'Show the fleet view of Marvin runs across worktrees (not built yet)',
+      description: "Show or hide the fleet view: a fleet master's child epics, their progress, crew, spend and who waits for you",
     })
 
     // Ticks the running agents' clocks; quiet when nothing runs.
@@ -139,11 +145,14 @@ export const register: Register = (on, options) => {
         await update($, now, () => at)
       })()
     })
+    // The fleet view: this session's status file, then (in a master) its children's.
+    // Not awaited: a git call or a slow disk must not hold the session start.
+    void (async () => {
+      await startWriter($)
+      await startReader($)
+    })()
     return started
   })
-
-  // The fleet view is a later task; until then the command only says so.
-  on('command.run', { command: 'marvin-fleet' }, async () => ({ text: 'The fleet view is not built yet.' }))
 
   on('command.run', { command: 'marvin-agents' }, async ($, e) => {
     // `/marvin-agents open` opens the panel, or brings it forward from behind another tab, without toggling it.
@@ -246,6 +255,7 @@ export const register: Register = (on, options) => {
     } else if (options.autoOpen === 'any') {
       await autoOpen($, 'any-agent')
     }
+    void changed($)
     return started
   })
 
@@ -254,6 +264,7 @@ export const register: Register = (on, options) => {
     const result = yield* next(e)
     const agentId = e.agentId
     const usage = result.usage
+    if (!agentId && usage) await noteMainStep($, usage.model || e.model, usage)
     if (!agentId || !usage) return result
 
     const model = usage.model || e.model
@@ -278,13 +289,17 @@ export const register: Register = (on, options) => {
             },
       ),
     )
+    void changed($)
     return result
   })
 
   on('turn.complete', async ($, e, next) => {
     const out = await next(e)
     const agentId = e.agentId
-    if (!agentId) return out
+    if (!agentId) {
+      await noteMainEnd($)
+      return out
+    }
     const at = await $.clock.now()
     const { rates } = await warmRates($)
     // The final text as it left the chain (a hook beneath may have rewritten it).
@@ -314,9 +329,11 @@ export const register: Register = (on, options) => {
       }),
     )
     await update($, now, () => at)
+    void changed($)
     return out
   })
 
   registerPane(on)
+  registerFleetPane(on)
   registerBand(on)
 }

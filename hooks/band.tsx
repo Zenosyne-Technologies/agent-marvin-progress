@@ -6,8 +6,9 @@ import { resolveAvatar } from './avatar'
 import type { Avatar } from './avatar'
 import { CRAB_CSS, glyphOf } from './costumes'
 import { BAR_H, CELL, CRAB_BOX, CRAB_W, FONT, H, cells, crab, fitText, noise, textWidth, xml } from './draw'
+import { fleetLabel, openFleet } from './fleet/pane'
 import { activeTask, flowLabel, ratio, taskLabel, taskStates, totalOf } from './flow'
-import { PANEL_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, togglePane, tr } from './state'
+import { FLEET_DEFAULT, PANEL_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, togglePane, tr } from './state'
 
 // The band above the prompt, shared with marvin's open-questions sidebar
 // (progress-panel.md, "Shared band"): ONE row, this mod's segment first, then
@@ -15,13 +16,16 @@ import { PANEL_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, togg
 // segment in a Marvin session). Claude Code's own placeholder ({ type: 'engine' }) is
 // dropped, never nested: the desktop drops a band that nests it. Nothing to show means
 // `next(e)` comes back unchanged. The segment beneath is never cut: only this one
-// shrinks, dropping the epic title, then the milestone, then the bar's label.
+// shrinks, dropping the epic title, then the milestone, then the bar's label. In a fleet
+// master the segment also carries `Fleet N epics · done/total · ⚑n blocked` (its press opens
+// the fleet pane), still before the questions segment beneath.
 
 const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'marvin-progress', key: 'agents' } as const, [])
 const panel = atom({ plugin: 'marvin-progress', key: 'panel' } as const, PANEL_DEFAULT)
 const session = atom({ plugin: 'marvin-progress', key: 'session' } as const, { isMarvin: null })
 const inflight = atom({ plugin: 'marvin-progress', key: 'inflight' } as const, 0)
+const fleet = atom({ plugin: 'marvin-progress', key: 'fleet' } as const, FLEET_DEFAULT)
 
 const ACCENT = '#8f8cf4'
 const DONE = '#5fbf8f'
@@ -207,19 +211,32 @@ export function registerBand(on: On): void {
     const list = await read($, agents)
     const isMarvin = (await read($, session)).isMarvin === true
     const m = bandModel(f, list, isMarvin, await read($, inflight))
-    if (!m) return next(e)
+    const fl = fleetLabel(await read($, fleet))
+    if (!m && !fl) return next(e)
     const drawn = await Promise.resolve(next(e)).catch(() => null)
     const beneath = drawn && typeof drawn === 'object' && (drawn as El).type !== 'engine' ? drawn : null
-    const room = Math.max(10, (e.props.bodyColumns || 100) - (beneath ? widthOf(beneath) + 1 : 0))
+    const room = Math.max(10, (e.props.bodyColumns || 100) - (beneath ? widthOf(beneath) + 1 : 0) - (fl ? cells(fl) + 3 : 0))
 
     const { Box, Text, Button } = $.ui.resolve(e)
-    const crewButton = <Button key="marvin-agents" label={`×${m.crew}`} plain onPress={() => void togglePane($)} />
+    const fleetButton = fl ? <Button key="marvin-fleet" label={fl} plain onPress={() => void openFleet($)} /> : null
     const dismiss = <Button key="marvin-dismiss" label="✕" plain role="dismiss" onPress={() => update($, panel, p => ({ ...p, isBandDismissed: true }))} />
     const under = beneath ? (
       <Box key="marvin-beneath" flexShrink={0}>
         {beneath}
       </Box>
     ) : null
+    if (!m) {
+      return (
+        <Box flexDirection="row" alignItems="center">
+          <Box key="marvin-segment" flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center" gap={1} flexShrink={1}>
+            {fleetButton}
+            {dismiss}
+          </Box>
+          {under}
+        </Box>
+      )
+    }
+    const crewButton = <Button key="marvin-agents" label={`×${m.crew}`} plain onPress={() => void togglePane($)} />
     const options = fits(m)
 
     // The terminal's element table is completed with an `Svg` that draws nothing: test the surface too.
@@ -235,6 +252,7 @@ export function registerBand(on: On): void {
           <Box key="marvin-segment" flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center" gap={1} flexShrink={1}>
             <Svg source={rowSvg(m, fit, px)} alt={alt || tr().marvin} width={px} height={H} />
             {crewButton}
+            {fleetButton}
             {dismiss}
           </Box>
           {under}
@@ -258,6 +276,7 @@ export function registerBand(on: On): void {
             </Text>
           ) : null}
           {crewButton}
+          {fleetButton}
           {dismiss}
         </Box>
         {under}

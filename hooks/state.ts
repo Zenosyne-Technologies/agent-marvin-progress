@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { MarvinPersonas } from 'marvin'
 
-import type { AgentRun, Panel, Pricing } from '../types'
+import type { AgentRun, Fleet, MainLoop, Panel, Pricing } from '../types'
 import { isMarvinSession } from './flow'
 import { BUILTIN_LABEL } from './pricing'
 import { readRegistry, tierOf } from './registry'
@@ -14,6 +14,8 @@ import { readRegistry, tierOf } from './registry'
 // atoms it uses itself; the defaults live here, once.
 export const PANEL_DEFAULT: Panel = { isCompact: false, isDoneCollapsed: false, autoOpenedFor: '', isBandDismissed: false }
 export const PRICING_DEFAULT: Pricing = { rates: [], label: BUILTIN_LABEL, isLoaded: false, isRetried: false }
+export const FLEET_DEFAULT: Fleet = { isMaster: false, rows: [], dropped: [], expanded: null }
+export const MAIN_DEFAULT: MainLoop = { ctxPct: 0, isBusy: false, blocked: null, blockedBy: null }
 
 const now = atom({ plugin: 'marvin-progress', key: 'now' } as const, 0)
 const panel = atom({ plugin: 'marvin-progress', key: 'panel' } as const, PANEL_DEFAULT)
@@ -35,6 +37,12 @@ const STRINGS = {
     isFinished: 'finished', isPlanned: 'planned', opened: 'Agents panel opened.', closed: 'Agents panel closed.',
     done: 'Done', ctx: 'ctx', unlinked: 'unlinked', isClosed: 'closed', rung: 'rung', verdict: 'verdict',
     dispatching: 'dispatching', marvin: 'Marvin',
+    fleet: {
+      pane: 'Fleet', thisSession: 'This session', epics: 'epics', blocked: 'blocked', waiting: 'waiting for you', working: 'working',
+      idle: 'idle', stale: 'stale', noData: 'no data', skipped: 'Skipped', empty: 'No child epics yet.', more: 'more', agents: 'agents',
+      opened: 'Fleet pane opened.', closed: 'Fleet pane closed.', notMaster: 'This session is not a fleet master: there is no fleet view.',
+      questions: 'Open /marvin-questions for the questions.',
+    },
     tier: { orchestrator: 'orchestrator', heavy: 'heavy', small: 'small', micro: 'micro', ladder: 'ladder', frontier: 'frontier', other: 'other' },
     effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
   },
@@ -45,6 +53,12 @@ const STRINGS = {
     isFinished: 'завершён', isPlanned: 'запланирована', opened: 'Панель агентов открыта.', closed: 'Панель агентов закрыта.',
     done: 'Готово', ctx: 'ctx', unlinked: 'без пути', isClosed: 'закрыта', rung: 'ступень', verdict: 'вердикт',
     dispatching: 'запуск', marvin: 'Marvin',
+    fleet: {
+      pane: 'Флот', thisSession: 'Эта сессия', epics: 'эпиков', blocked: 'ждут', waiting: 'ждёт вас', working: 'работает',
+      idle: 'простаивает', stale: 'устарело', noData: 'нет данных', skipped: 'Пропущено', empty: 'Дочерних эпиков пока нет.', more: 'ещё', agents: 'агенты',
+      opened: 'Панель флота открыта.', closed: 'Панель флота закрыта.', notMaster: 'Эта сессия не мастер флота: панели флота нет.',
+      questions: 'Вопросы: /marvin-questions.',
+    },
     tier: { orchestrator: 'оркестратор', heavy: 'тяжёлый', small: 'малый', micro: 'микро', ladder: 'лестница', frontier: 'фронтир', other: 'другой' },
     effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
   },
@@ -55,6 +69,12 @@ const STRINGS = {
     isFinished: 'הסתיים', isPlanned: 'מתוכנן', opened: 'חלונית הסוכנים נפתחה.', closed: 'חלונית הסוכנים נסגרה.',
     done: 'הושלם', ctx: 'הקשר', unlinked: 'ללא נתיב', isClosed: 'נסגרה', rung: 'שלב', verdict: 'פסיקה',
     dispatching: 'משגר', marvin: 'Marvin',
+    fleet: {
+      pane: 'צי', thisSession: 'הסשן הזה', epics: 'אפיקים', blocked: 'חסומים', waiting: 'ממתין לך', working: 'עובד',
+      idle: 'פנוי', stale: 'לא עדכני', noData: 'אין נתונים', skipped: 'דולגו', empty: 'עדיין אין אפיקים בצי.', more: 'עוד', agents: 'סוכנים',
+      opened: 'חלונית הצי נפתחה.', closed: 'חלונית הצי נסגרה.', notMaster: 'הסשן הזה אינו מאסטר של צי: אין תצוגת צי.',
+      questions: 'השאלות: ‎/marvin-questions.',
+    },
     tier: { orchestrator: 'מתזמר', heavy: 'כבד', small: 'קטן', micro: 'זעיר', ladder: 'סולם', frontier: 'חזית', other: 'אחר' },
     effort: { low: 'נמוך', medium: 'בינוני', high: 'גבוה', xhigh: 'גבוה מאוד', max: 'מקסימלי' },
   },

@@ -1,0 +1,156 @@
+import type { On } from 'claude-code'
+import { mock } from 'claude-code/testing'
+
+import type { Snapshot } from '../../types'
+
+// The fleet tests' world: a file system in memory (files, and symbolic links with the
+// real path they land on), `mv` through `$.process`, and the session facts. The same
+// FakeFs answers a plugin's `$.fs` through hooks beneath it, and a stand-in `$` for the
+// reader's functions called directly (a test's own `$` carries no `fs` or `state` noun).
+
+export const ROOT = '/repo'
+export const WT = `${ROOT}/.git/worktrees`
+export const NOW = Date.parse('2026-11-26T02:00:00Z')
+const BRIEFING = 'Path: `.marvin/runs/<session>/<KEY|adhoc>/<UTC timestamp>-<persona>.md`'
+
+export class FakeFs {
+  files = new Map<string, string>()
+  links = new Map<string, string>()
+  writes: string[] = []
+  moves: string[][] = []
+
+  put(path: string, text: string): this {
+    this.files.set(path, text)
+    return this
+  }
+
+  private isDir(path: string): boolean {
+    const pre = `${path}/`
+    return [...this.files.keys(), ...this.links.keys()].some(k => k.startsWith(pre))
+  }
+
+  stat(path: string, resolve: boolean) {
+    const target = this.links.get(path)
+    const real = target ?? path
+    const isFile = this.files.has(real)
+    if (!isFile && !this.isDir(real)) throw new Error(`ENOENT: ${path}`)
+    return {
+      kind: isFile ? ('file' as const) : ('dir' as const),
+      size: isFile ? (this.files.get(real) ?? '').length : 0,
+      mtimeMs: 0,
+      isLink: target !== undefined,
+      ...(resolve ? { realPath: real } : {}),
+    }
+  }
+
+  list(path: string) {
+    const pre = `${path}/`
+    const names = new Set<string>()
+    for (const k of [...this.files.keys(), ...this.links.keys()]) if (k.startsWith(pre)) names.add(k.slice(pre.length).split('/')[0] ?? '')
+    return [...names].map(name => {
+      const p = pre + name
+      const isLink = this.links.has(p)
+      return { name, kind: isLink ? ('other' as const) : this.files.has(p) ? ('file' as const) : ('dir' as const), size: 0, mtimeMs: 0, isLink }
+    })
+  }
+
+  read(path: string): string {
+    const text = this.files.get(this.links.get(path) ?? path)
+    if (text === undefined) throw new Error(`ENOENT: ${path}`)
+    return text
+  }
+
+  write(path: string, text: string): void {
+    this.writes.push(path)
+    this.files.set(path, text)
+  }
+
+  /** The snapshot a session wrote into its git-dir, parsed. */
+  status(gitDir: string): Snapshot {
+    return JSON.parse(this.read(`${gitDir}/marvin-progress.json`)) as Snapshot
+  }
+}
+
+/** A snapshot as a child's mod writes it, `over` changing any field. */
+export const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
+  v: 1,
+  session_id: 'child-session',
+  updated: NOW,
+  epic: { key: 'AOS-10', title: 'Child epic' },
+  tasks: { done: 1, total: 3 },
+  active: { key: 'AOS-11', gate: 'build', round: '~1' },
+  crew: [{ persona: 'marvin:developer', avatar: 'engineer' }],
+  agents: [],
+  ctx_pct: 41,
+  est_cost_usd: 1.2,
+  rate_label: 'est. (built-in rates)',
+  state: 'working',
+  ...over,
+})
+
+/** A child worktree's admin folder: its marker, and its status file unless null. */
+export function child(fs: FakeFs, name: string, epic: string, s: Snapshot | null | string): void {
+  fs.put(`${WT}/${name}/marvin-fleet`, `role=child\nepic=${epic}\n`)
+  if (s !== null) fs.put(`${WT}/${name}/marvin-progress.json`, typeof s === 'string' ? s : JSON.stringify(s))
+}
+
+export type Opts = { role?: 'master' | 'child' | null; questions?: unknown; mvFails?: boolean; opened?: string[]; cwd?: string }
+
+/** A Marvin session in the main checkout at /repo, its own marker as `role` says. */
+export function world(on: On, fs: FakeFs, opts: Opts = {}) {
+  const clock = mock.clock(on, { now: NOW })
+  mock.store(on)
+  mock.env(on, { HOME: '/nowhere', LANG: 'en_US.UTF-8' })
+  fs.put(`${ROOT}/.marvin/agents/briefing.md`, BRIEFING)
+  fs.put(`${ROOT}/.git/HEAD`, 'ref: refs/heads/develop\n')
+  if (opts.role === 'master') fs.put(`${ROOT}/.git/marvin-fleet`, 'role=master\n')
+  if (opts.role === 'child') fs.put(`${ROOT}/.git/marvin-fleet`, 'role=child\nepic=AOS-99\n')
+  on('settings.read', async () => ({ value: {} }) as never)
+  on('session.start', (_$, e) => ({ cwd: e.cwd }))
+  on('session.cwd', () => ({ value: opts.cwd ?? ROOT }) as never)
+  on('session.id', () => ({ value: 'sess-1' }) as never)
+  on('session.repo', () => ({ value: { root: ROOT, remote: null, internal: false } }) as never)
+  on('tool.register', () => ({ value: {} }) as never)
+  on('command.register', () => ({ value: {} }) as never)
+  on('ui.open', (_$, e) => {
+    opts.opened?.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+  on('ui.render', () => ({ type: 'engine', ref: 0 }) as never)
+  // marvin's questions state only; the mod's own atoms are the engine's.
+  on('state.get', ((_$: unknown, e: { plugin: string; key: string }, next: (e: unknown) => unknown) =>
+    e.plugin === 'marvin' && e.key === 'questions.list' ? { value: opts.questions === undefined ? { version: 0 } : { value: opts.questions, version: 1 } } : next(e)) as never)
+  on('fs.read', ((_$: unknown, e: { path: string }) => ({ value: fs.read(e.path) })) as never)
+  on('fs.write', ((_$: unknown, e: { path: string; text: string }) => {
+    fs.write(e.path, e.text)
+    return { value: undefined }
+  }) as never)
+  on('fs.stat', ((_$: unknown, e: { path: string; resolve: boolean }) => ({ value: fs.stat(e.path, e.resolve) })) as never)
+  on('fs.list', ((_$: unknown, e: { path: string }) => ({ value: fs.list(e.path) })) as never)
+  on('process.run', ((_$: unknown, e: { argv: readonly string[] }) => {
+    const [cmd, flag, from, to] = e.argv
+    if (cmd === 'mv' && flag === '-f' && from && to && !opts.mvFails) {
+      fs.moves.push([from, to])
+      fs.files.set(to, fs.read(from))
+      fs.files.delete(from)
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    return { value: { exitCode: 14, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  }) as never)
+  let n = 0
+  on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: `a${++n}` }))
+  on('turn.complete', ((_$: unknown, e: { answer: string }) => ({ text: e.answer })) as never)
+  return clock
+}
+
+/** A stand-in `$` for the reader's functions: `fs`, `clock` and `state` over the world. */
+export const standIn = (fs: FakeFs, now = NOW, questions?: unknown) =>
+  ({
+    fs: {
+      stat: async (p: string, o?: { resolve: boolean }) => fs.stat(p, !!o?.resolve),
+      list: async (p: string) => fs.list(p),
+      read: async (p: string) => fs.read(p),
+    },
+    clock: { now: async () => now },
+    state: { get: async () => (questions === undefined ? { version: 0 } : { value: questions, version: 1 }) },
+  }) as never

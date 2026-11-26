@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { On } from 'claude-code'
+import type { Elements, On } from 'claude-code'
 
 import type { AgentRun, Flow, Panel, PlannedTask } from '../types'
 import {
@@ -34,7 +34,7 @@ import { glyphOf } from './costumes'
 import { flowTitle, gateStrip } from './flow'
 import { totalLabel } from './pricing'
 import { plannedModel, tierOf } from './registry'
-import { PANEL_DEFAULT, PRICING_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, tierWord, tr } from './state'
+import { FLEET_DEFAULT, PANEL_DEFAULT, PRICING_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, tierWord, tr } from './state'
 
 // The agents pane: Running, Planned and Done (collapsible). Marvin runs group under their
 // issue key with the key's gate strip; a `marvin:*` run with no own run path groups as
@@ -45,6 +45,7 @@ const agents = atom({ plugin: 'marvin-progress', key: 'agents' } as const, [])
 const panel = atom({ plugin: 'marvin-progress', key: 'panel' } as const, PANEL_DEFAULT)
 const now = atom({ plugin: 'marvin-progress', key: 'now' } as const, 0)
 const pricing = atom({ plugin: 'marvin-progress', key: 'pricing' } as const, PRICING_DEFAULT)
+const fleet = atom({ plugin: 'marvin-progress', key: 'fleet' } as const, FLEET_DEFAULT)
 
 type Group = { id: string; head: string; strip: string; runs: AgentRun[] }
 
@@ -128,7 +129,8 @@ ${tile(0, fitText(`${s.cost} · ${label}`, 11, tw - 18), '≈' + fmtCost(t.cost)
   )
 }
 
-const agentSvg = (W: number, a: AgentRun, at: number): string => {
+/** One run's row on the desktop; the fleet pane draws a child's runs with it too. */
+export const agentSvg = (W: number, a: AgentRun, at: number): string => {
   const s = tr()
   const tier = tierOfRun(a)
   const color = tierColor(tier)
@@ -202,6 +204,50 @@ const compactSvg = (W: number, list: readonly AgentRun[], planned: readonly Plan
   )
 }
 
+type Ink = Pick<Elements['terminal'], 'Box' | 'Text'>
+
+/** One run's rows in the terminal; the fleet pane draws a child's runs with it too. */
+export function runRow(ui: Ink, a: AgentRun, at: number, barW: number) {
+  const s = tr()
+  const { Box, Text } = ui
+  const tier = tierOfRun(a)
+  const color = tierColor(tier)
+  const av = avatarOfRun(a)
+  const ctx = ctxOf(a)
+  const progress = progressOf(a)
+  const steps = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' ' + a.stepNote : ''} · ` : ''
+  const sub = a.link || a.isUnlinked ? a.description : ''
+  return (
+    <Box key={a.id} flexDirection="column" marginBottom={1}>
+      <Box flexDirection="row" gap={1}>
+        <Text color={av.color}>{glyphOf(av.costume)}</Text>
+        <Text bold wrap="truncate-end">
+          {nameOf(a)}
+        </Text>
+        {sub ? (
+          <Text dimColor wrap="truncate-end">
+            {sub}
+          </Text>
+        ) : null}
+        <Text color={a.status === 'failed' ? 'red' : a.status === 'done' ? 'green' : color}>{STATUS_GLYPH[a.status]}</Text>
+      </Box>
+      <Text dimColor wrap="truncate-end">
+        {'  '}
+        {tier === 'other' ? a.type : tierWord(tier)} · {metaOf(a).join(' · ')}
+      </Text>
+      <Text wrap="truncate-end">
+        {'  '}
+        {progress === null ? <Text dimColor>{ctxBar(ctx, barW)}</Text> : <Text color={color}>{ctxBar(progress * 100, barW)}</Text>}
+        <Text dimColor>
+          {' '}
+          {steps}
+          {s.ctx} {ctx}% · {fmtTokens(a.contextTokens)} ≈{fmtCost(a.costUsd)} {fmtTime(elapsed(a, at))}
+        </Text>
+      </Text>
+    </Box>
+  )
+}
+
 export function registerPane(on: On): void {
   on('ui.render', { component: 'Pane', requestId: 'marvin-agents' }, async ($, e) => {
     const s = tr()
@@ -225,8 +271,13 @@ export function registerPane(on: On): void {
     // The pane's title says "Agents"; inside, only the milestone and epic.
     const title = f && !f.isFinished ? flowTitle(f) : ''
 
+    // In a fleet master the header toggles between this session and the fleet (its own pane).
+    const isMaster = (await read($, fleet)).isMaster
     const toggleCompact = (
-      <Button key="compact" label={p.isCompact ? s.expand : s.collapse} plain onPress={() => update($, panel, prev => ({ ...prev, isCompact: !prev.isCompact }))} />
+      <Box key="tools" flexDirection="row" gap={1}>
+        {isMaster ? <Button key="marvin-view-fleet" label={s.fleet.pane} plain onPress={() => $.ui.open({ id: 'marvin-fleet', title: s.fleet.pane }).then(() => undefined)} /> : null}
+        <Button key="compact" label={p.isCompact ? s.expand : s.collapse} plain onPress={() => update($, panel, prev => ({ ...prev, isCompact: !prev.isCompact }))} />
+      </Box>
     )
     const toggleDone = (
       <Button
@@ -299,44 +350,7 @@ export function registerPane(on: On): void {
     // Terminal: the same content in text rows.
     const cols = Math.max(24, e.props.bodyColumns || 40)
     const barW = Math.max(6, Math.min(20, cols - 34))
-    const row = (a: AgentRun) => {
-      const tier = tierOfRun(a)
-      const color = tierColor(tier)
-      const av = avatarOfRun(a)
-      const ctx = ctxOf(a)
-      const progress = progressOf(a)
-      const steps = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' ' + a.stepNote : ''} · ` : ''
-      const sub = a.link || a.isUnlinked ? a.description : ''
-      return (
-        <Box key={a.id} flexDirection="column" marginBottom={1}>
-          <Box flexDirection="row" gap={1}>
-            <Text color={av.color}>{glyphOf(av.costume)}</Text>
-            <Text bold wrap="truncate-end">
-              {nameOf(a)}
-            </Text>
-            {sub ? (
-              <Text dimColor wrap="truncate-end">
-                {sub}
-              </Text>
-            ) : null}
-            <Text color={a.status === 'failed' ? 'red' : a.status === 'done' ? 'green' : color}>{STATUS_GLYPH[a.status]}</Text>
-          </Box>
-          <Text dimColor wrap="truncate-end">
-            {'  '}
-            {tier === 'other' ? a.type : tierWord(tier)} · {metaOf(a).join(' · ')}
-          </Text>
-          <Text wrap="truncate-end">
-            {'  '}
-            {progress === null ? <Text dimColor>{ctxBar(ctx, barW)}</Text> : <Text color={color}>{ctxBar(progress * 100, barW)}</Text>}
-            <Text dimColor>
-              {' '}
-              {steps}
-              {s.ctx} {ctx}% · {fmtTokens(a.contextTokens)} ≈{fmtCost(a.costUsd)} {fmtTime(elapsed(a, at))}
-            </Text>
-          </Text>
-        </Box>
-      )
-    }
+    const row = (a: AgentRun) => runRow(ui as Ink, a, at, barW)
 
     return (
       <Box flexDirection="column">
