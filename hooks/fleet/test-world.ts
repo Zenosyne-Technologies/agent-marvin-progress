@@ -2,6 +2,7 @@ import type { On } from 'claude-code'
 import { mock } from 'claude-code/testing'
 
 import type { Snapshot } from '../../types'
+import { QUESTIONS_SHAPE } from '../kit-literals'
 
 // The fleet tests' world: a file system in memory (files, and symbolic links with the
 // real path they land on), `mv` through `$.process`, and the session facts. The same
@@ -94,6 +95,14 @@ export function child(fs: FakeFs, name: string, epic: string, s: Snapshot | null
   if (s !== null) fs.put(`${WT}/${name}/marvin-progress.json`, typeof s === 'string' ? s : JSON.stringify(s))
 }
 
+/**
+ * marvin's `questions.list` as `$.state.get` returns it: the atom is shaped (marvin's
+ * hooks/questions/pane.tsx), so the stored value is `{ shape, value }`, exactly as the engine
+ * keeps it. `shape` overrides the tag (a bumped marvin); undefined is nothing published.
+ */
+export const questionsRead = (questions: unknown, shape: string = QUESTIONS_SHAPE) =>
+  questions === undefined ? { version: 0 } : { value: { shape, value: questions }, version: 1 }
+
 export type Opts = { role?: 'master' | 'child' | null; questions?: unknown; mvFails?: boolean; opened?: string[]; cwd?: string }
 
 /** A Marvin session in the main checkout at /repo, its own marker as `role` says. */
@@ -119,7 +128,7 @@ export function world(on: On, fs: FakeFs, opts: Opts = {}) {
   on('ui.render', () => ({ type: 'engine', ref: 0 }) as never)
   // marvin's questions state only; the mod's own atoms are the engine's.
   on('state.get', ((_$: unknown, e: { plugin: string; key: string }, next: (e: unknown) => unknown) =>
-    e.plugin === 'marvin' && e.key === 'questions.list' ? { value: opts.questions === undefined ? { version: 0 } : { value: opts.questions, version: 1 } } : next(e)) as never)
+    e.plugin === 'marvin' && e.key === 'questions.list' ? { value: questionsRead(opts.questions) } : next(e)) as never)
   on('fs.read', ((_$: unknown, e: { path: string }) => ({ value: fs.read(e.path) })) as never)
   on('fs.write', ((_$: unknown, e: { path: string; text: string }) => {
     fs.write(e.path, e.text)
@@ -163,5 +172,5 @@ export const standIn = (fs: FakeFs, now: number | (() => number) = NOW, question
       },
     },
     clock: { now: async () => (typeof now === 'function' ? now() : now), after: (_ms: number, fn: () => void) => (fn(), { cancel: () => undefined }) },
-    state: { get: async () => (questions === undefined ? { version: 0 } : { value: questions, version: 1 }) },
+    state: { get: async () => questionsRead(questions) },
   }) as never

@@ -1,10 +1,12 @@
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { newWriter, parseMarker, writeSnapshotTo } from './writer'
-import { FakeFs, ROOT, WT, standIn, world } from './test-world'
+import { checkSnapshot } from './reader'
+import { capRun, isSuccessorOf, newWriter, parseMarker, writeSnapshotTo } from './writer'
+import { FakeFs, NOW, ROOT, WT, snap, standIn, world } from './test-world'
 
 const PROGRESS = 'mcp__marvin-progress__progress'
+const STEP = 'mcp__marvin-progress__step'
 const STATUS = `${ROOT}/.git/marvin-progress.json`
 const TMP = `${STATUS}.tmp-sess-1`
 const KEYS = ['AOS-1', 'AOS-2', 'AOS-3', 'AOS-4', 'AOS-5']
@@ -161,4 +163,102 @@ test('fleet: a predecessor session yields', async ($, on) => {
   await clock.advance(2100)
   expect(fs.status(`${ROOT}/.git`).session_id).toBe('sess-2')
   expect(writesOf(fs)).toBe(1)
+})
+
+// Review Focus 5, reload-proof: the predecessor's session restarts (a reload, a respawn, a
+// resume) AFTER its successor took the file over. Its first start is kept across the
+// restart, so the successor (which first started later) keeps the row whatever the order
+// of their restarts and writes.
+test('fleet: a restarted predecessor still yields', async ($, on) => {
+  const fs = new FakeFs()
+  const clock = world(on, fs)
+  await start($)
+  await clock.settle()
+  expect(fs.status(`${ROOT}/.git`)).toMatchObject({ session_id: 'sess-1', started: clock.now() })
+  await clock.advance(10_000)
+  const successor = newWriter(`${ROOT}/.git`, 'sess-2', clock.now())
+  const $s = standIn(fs, () => clock.now())
+  await writeSnapshotTo($s, successor, { ...fs.status(`${ROOT}/.git`), session_id: 'sess-2', updated: clock.now() })
+  expect(fs.status(`${ROOT}/.git`).started).toBe(successor.startedAt)
+  await clock.advance(20_000)
+  await start($) // the predecessor reloads, long after the successor started
+  await clock.settle()
+  for (let i = 0; i < 3; i++) {
+    await clock.advance(60_000) // the predecessor's heartbeat, then the successor's write
+    await writeSnapshotTo($s, successor, { ...fs.status(`${ROOT}/.git`), session_id: 'sess-2', updated: clock.now() })
+    expect(fs.status(`${ROOT}/.git`).session_id).toBe('sess-2')
+  }
+  await $.tool.call({ tool: PROGRESS, epic: 'Still here' } as never)
+  await clock.advance(2100)
+  expect(fs.status(`${ROOT}/.git`).session_id).toBe('sess-2')
+  expect(successor.isYielded).toBe(false)
+})
+
+test('fleet: successor rule', () => {
+  // Another session that first started later wins; earlier, missing or the same session never.
+  expect(isSuccessorOf({ session_id: 'b', started: 2 }, 'a', 1)).toBe(true)
+  expect(isSuccessorOf({ session_id: 'b', started: 1 }, 'a', 2)).toBe(false)
+  expect(isSuccessorOf({ session_id: 'b' }, 'a', 1)).toBe(false)
+  expect(isSuccessorOf({ session_id: 'a', started: 9 }, 'a', 1)).toBe(false)
+  // A tie is broken by session id: exactly one of the two yields.
+  expect([isSuccessorOf({ session_id: 'b', started: 5 }, 'a', 5), isSuccessorOf({ session_id: 'a', started: 5 }, 'b', 5)]).toEqual([true, false])
+})
+
+// Order-independent: the predecessor's write lands after its successor started but before
+// the successor's first write. The successor must not take that write for a successor's.
+test('fleet: a predecessor write between the successor start and its first write', async () => {
+  const fs = new FakeFs()
+  let now = NOW
+  const $s = standIn(fs, () => now)
+  const old = newWriter(`${ROOT}/.git`, 'old', NOW)
+  const next = newWriter(`${ROOT}/.git`, 'next', NOW + 30_000)
+  const snapOf = (id: string) => snap({ session_id: id, updated: now })
+  now = NOW + 31_000
+  await writeSnapshotTo($s, old, snapOf('old')) // the successor has started, not written yet
+  now = NOW + 32_000
+  await writeSnapshotTo($s, next, snapOf('next'))
+  expect(fs.status(`${ROOT}/.git`).session_id).toBe('next')
+  now = NOW + 95_000
+  await writeSnapshotTo($s, old, snapOf('old'))
+  expect(fs.status(`${ROOT}/.git`).session_id).toBe('next')
+  expect([old.isYielded, next.isYielded]).toEqual([true, false])
+})
+
+// A worker's `step` call is model-written: the schema is advice, not a check. A hostile one
+// keeps the row's previous counts and never makes the writer emit a file its own reader
+// (the master) would drop whole.
+test('fleet: a hostile step call keeps the snapshot readable', async ($, on) => {
+  const fs = new FakeFs()
+  const clock = world(on, fs)
+  await start($)
+  await clock.settle()
+  await $.agent.spawn({ tool_use_id: 't-a', prompt: 'Do it.', description: 'work', subagentType: 'marvin:developer', provider: 'engine', parentModel: 'claude-opus-5-5', background: false, fork: false } as never)
+  const step = (input: object) => $.tool.call({ tool: STEP, agentId: 'a1', ...input } as never)
+  const row = async () => {
+    await clock.advance(2100)
+    const s = fs.status(`${ROOT}/.git`)
+    expect(checkSnapshot(s)).not.toBeNull()
+    return s.agents.find(a => a.agentId === 'a1')
+  }
+  expect(await step({ done: 1, total: 4, note: 'reading' })).toMatchObject({ result: 'ok' })
+  expect(await row()).toMatchObject({ stepDone: 1, stepTotal: 4, stepNote: 'reading' })
+  for (const bad of [{ total: 'x', done: 1e16 }, { total: Number.NaN, done: -3 }, { total: 2.5, done: Infinity }, { total: 1001, done: 1e300 }]) {
+    await step({ ...bad, note: { evil: true } })
+    expect(await row()).toMatchObject({ stepDone: 1, stepTotal: 4 })
+    expect((await row())?.stepNote).toBeUndefined()
+  }
+  await step({ done: 2, note: `long ${'x'.repeat(500)}\u0007` })
+  const r = await row()
+  expect(r).toMatchObject({ stepDone: 2, stepTotal: 4 })
+  expect(r?.stepNote?.length).toBeLessThanOrEqual(120)
+  expect(r?.stepNote).not.toContain('\u0007')
+})
+
+test('fleet: capRun clamps every number into what the reader accepts', () => {
+  const hostile = { id: 'r', type: 'marvin:developer', description: 'd', model: 'm', status: 'running', startedAt: Number.NaN, endedAt: Infinity, contextTokens: -1, contextMax: 1e300, tokens: 1e16, costUsd: -0.5, steps: Number.NaN, round: Infinity, stepDone: 1e16, stepTotal: -2, link: { key: 'AOS-1', persona: 'developer', attempt: 1e20 } } as never
+  expect(checkSnapshot(snap({ agents: [capRun(hostile)] }))).not.toBeNull()
+  // `started` is a number in range, or absent; anything else drops the file.
+  expect(checkSnapshot({ ...snap(), started: 1e16 })).toBeNull()
+  expect(checkSnapshot({ ...snap(), started: 'x' })).toBeNull()
+  expect(checkSnapshot(snap({ started: NOW }))).not.toBeNull()
 })

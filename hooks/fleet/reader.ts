@@ -3,9 +3,10 @@ import type { EngineInterface } from 'claude-code'
 
 import type { AgentRun, Fleet, FleetRow, Snapshot } from '../../types'
 import { MOD_COSTUMES } from '../avatar'
+import { QUESTIONS_SHAPE } from '../kit-literals'
 import { GATES } from '../runpath'
 import { FLEET_DEFAULT, marvinSession, tr } from '../state'
-import { CAP, EPIC_KEY, KEY_CAP, LABEL_CAP, MARKER, MAX_AGENTS, ROUND_CAP, STATUS_FILE, UNSAFE, cap, ownGitDir, parseMarker, readMarker } from './writer'
+import { CAP, EPIC_KEY, KEY_CAP, LABEL_CAP, MARKER, MAX_AGENTS, MAX_NUM, ROUND_CAP, STATUS_FILE, UNSAFE, cap, ownGitDir, parseMarker, readMarker } from './writer'
 
 export type { FleetRow } from '../../types'
 
@@ -16,12 +17,16 @@ export type { FleetRow } from '../../types'
 // never handed to the master's model (no tool result, no prompt, no context).
 
 const fleet = atom({ plugin: 'marvin-progress', key: 'fleet' } as const, FLEET_DEFAULT)
+// marvin keeps its questions list SHAPED (`{ shape, value }` in the store): read through an
+// atom naming the same tag, which unwraps it; a raw `$.state.get` would see the wrapper. A
+// stored value under another tag reads as the initial (no questions). `marvin.personas`, by
+// contrast, is declared plain (no Shaped<>) and is read raw in registry.ts.
+const questionsList = atom({ plugin: 'marvin', key: 'questions.list' } as const, { isMaster: false, rows: [] }, { shape: QUESTIONS_SHAPE })
 
 export const POLL_MS = 5000
 export const STALE_MS = 180_000
 export const FLEET_PANE = 'marvin-fleet'
 const MAX_FILE = 256 * 1024
-const MAX_NUM = 1e15
 
 // ---------------------------------------------------------------------------
 // The schema, checked strictly: a field past its cap, of the wrong kind or out of its
@@ -53,7 +58,7 @@ function checkRun(v: unknown): AgentRun | null {
 /** A parsed status file as a Snapshot, or null when anything in it fails the schema or a cap. */
 export function checkSnapshot(raw: unknown): Snapshot | null {
   const s = raw
-  if (!isObj(s) || s.v !== 1 || !str(s.session_id) || !num(s.updated)) return null
+  if (!isObj(s) || s.v !== 1 || !str(s.session_id) || !num(s.updated) || !optNum(s.started)) return null
   const e = s.epic
   if (e !== undefined && !(isObj(e) && str(e.key, KEY_CAP) && (e.key === '' || EPIC_KEY.test(e.key)) && str(e.title))) return null
   const t = s.tasks
@@ -94,12 +99,12 @@ async function readGuarded($: EngineInterface, base: string, path: string): Prom
 }
 
 // Open and gate questions per epic, from marvin's questions state (its master view lists
-// every worktree's); never their bodies. Nothing published (version 0) counts none.
+// every worktree's); never their bodies. Nothing published counts none. Each row is another
+// plugin's data: checked before it is counted.
 async function openQuestions($: EngineInterface): Promise<Map<string, number>> {
   const out = new Map<string, number>()
   try {
-    const got = await $.state.get({ plugin: 'marvin', key: 'questions.list' } as const)
-    const list: unknown = got && got.version !== 0 ? got.value : null
+    const list: unknown = await read($, questionsList)
     const rows = isObj(list) && Array.isArray(list.rows) ? (list.rows as unknown[]) : []
     for (const r of rows) {
       if (!isObj(r) || typeof r.epic !== 'string' || (r.status !== 'open' && r.status !== 'gate')) continue

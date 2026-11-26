@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { STALE_MS, checkSnapshot, readFleet } from './reader'
 import { newWriter, writeSnapshotTo } from './writer'
 import type { AgentRun } from '../../types'
-import { FakeFs, NOW, ROOT, WT, child, snap, standIn } from './test-world'
+import { FakeFs, NOW, ROOT, WT, child, questionsRead, snap, standIn } from './test-world'
 
 const RUN: AgentRun = { id: 'r1', type: 'marvin:developer', description: 'Build', model: 'claude-opus-5-5', status: 'running', startedAt: NOW, contextTokens: 0, contextMax: 1_000_000, tokens: 0, costUsd: 0, steps: 0, round: 1 }
 
@@ -140,4 +140,28 @@ test('fleet: successor replaces', async () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]?.snapshot?.session_id).toBe('newer')
   }
+})
+
+// marvin keeps `questions.list` shaped: the store holds `{ shape: 'list-1', value }`, as the
+// engine returns it from `$.state.get`. The count reads through the wrapper; a value under
+// another tag (a marvin that bumped its shape) is absent, so counts none rather than misread.
+test('fleet: questions read through the shape', async () => {
+  const fs = new FakeFs()
+  child(fs, 'wt-a', 'AOS-1', snap({ epic: { key: 'AOS-1', title: 'First' } }))
+  child(fs, 'wt-b', 'AOS-2', snap({ epic: { key: 'AOS-2', title: 'Second' } }))
+  const row = (q: number, status: string, epic?: string) => ({ q, brief: `body ${q}`, status, ...(epic ? { epic } : {}), trusted: true })
+  const list = { isMaster: true, rows: [row(1, 'open', 'AOS-1'), row(2, 'gate', 'AOS-1'), row(3, 'answered', 'AOS-1'), row(4, 'open', 'AOS-2'), row(5, 'open')] }
+  const counts = async (read: unknown) => (await readFleet({ ...(standIn(fs) as object), state: { get: async () => read } } as never, ROOT)).rows.map(r => [r.epic, r.questions])
+  expect(await counts(questionsRead(list))).toEqual([
+    ['AOS-1', 2],
+    ['AOS-2', 1],
+  ])
+  expect(await counts(questionsRead(list, 'list-2'))).toEqual([
+    ['AOS-1', 0],
+    ['AOS-2', 0],
+  ])
+  expect(await counts(questionsRead(undefined))).toEqual([
+    ['AOS-1', 0],
+    ['AOS-2', 0],
+  ])
 })

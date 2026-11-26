@@ -32,6 +32,9 @@ export const MAX_AGENTS = 30
 export const THROTTLE_MS = 2000
 export const HEARTBEAT_MS = 60_000
 export const EPIC_KEY = /^[A-Za-z][A-Za-z0-9]*-[0-9]+$/
+/** The largest number the reader accepts; the writer clamps every number into 0..MAX_NUM. */
+export const MAX_NUM = 1e15
+const nonNeg = (v: number): number => (Number.isFinite(v) ? Math.min(Math.max(v, 0), MAX_NUM) : 0)
 
 // C0 controls but tab and newline, DEL, and lone surrogates: a drawn string holding one is
 // refused, and with it the whole tree, so the writer strips them and the reader drops a file with any.
@@ -123,7 +126,11 @@ export type Writer = {
   sessionId: string
   /** The session id as a file-name tag (the temp file's suffix). */
   tag: string
-  /** When this writer started: a later write by another session means a successor. */
+  /**
+   * When this session FIRST started (kept in `$.store` across reloads, respawns and resumes
+   * of one session id) and written as the snapshot's `started`: a file whose other session
+   * started later is its successor's.
+   */
   startedAt: number
   lastWrite: number
   isPending: boolean
@@ -150,7 +157,7 @@ export const ownGitDir = (): string => self.gitDir
 /** Whether this session writes a status file (a Marvin session that found its git-dir and was not succeeded). */
 export const isWriting = (): boolean => isWriter && !!self.gitDir && !self.isYielded
 
-/** A run as the file carries it: known fields only, every string capped. */
+/** A run as the file carries it: known fields only, every string capped, every number in 0..MAX_NUM. */
 export function capRun(a: AgentRun): AgentRun {
   const l = a.link
   return {
@@ -161,14 +168,14 @@ export function capRun(a: AgentRun): AgentRun {
     model: cap(a.model),
     ...(a.effort ? { effort: cap(a.effort) } : {}),
     status: a.status,
-    startedAt: a.startedAt,
-    ...(a.endedAt !== undefined ? { endedAt: a.endedAt } : {}),
-    contextTokens: a.contextTokens,
-    contextMax: a.contextMax,
-    tokens: a.tokens,
-    costUsd: a.costUsd,
-    steps: a.steps,
-    round: a.round,
+    startedAt: nonNeg(a.startedAt),
+    ...(a.endedAt !== undefined ? { endedAt: nonNeg(a.endedAt) } : {}),
+    contextTokens: nonNeg(a.contextTokens),
+    contextMax: nonNeg(a.contextMax),
+    tokens: nonNeg(a.tokens),
+    costUsd: nonNeg(a.costUsd),
+    steps: nonNeg(a.steps),
+    round: nonNeg(a.round),
     ...(a.isRoundLocal ? { isRoundLocal: true } : {}),
     ...(l
       ? {
@@ -176,7 +183,7 @@ export function capRun(a: AgentRun): AgentRun {
             key: cap(l.key, KEY_CAP),
             persona: cap(l.persona),
             ...(l.rung ? { rung: cap(l.rung) } : {}),
-            ...(l.attempt !== undefined ? { attempt: l.attempt } : {}),
+            ...(l.attempt !== undefined ? { attempt: nonNeg(l.attempt) } : {}),
             ...(l.slice ? { slice: cap(l.slice) } : {}),
           },
         }
@@ -184,9 +191,9 @@ export function capRun(a: AgentRun): AgentRun {
     ...(a.gate !== undefined ? { gate: a.gate } : {}),
     ...(a.isUnlinked ? { isUnlinked: true } : {}),
     ...(a.verdict ? { verdict: a.verdict } : {}),
-    ...(a.stepDone !== undefined ? { stepDone: a.stepDone } : {}),
-    ...(a.stepTotal !== undefined ? { stepTotal: a.stepTotal } : {}),
-    ...(a.stepNote ? { stepNote: cap(a.stepNote) } : {}),
+    ...(a.stepDone !== undefined ? { stepDone: nonNeg(a.stepDone) } : {}),
+    ...(a.stepTotal !== undefined ? { stepTotal: nonNeg(a.stepTotal) } : {}),
+    ...(typeof a.stepNote === 'string' && a.stepNote ? { stepNote: cap(a.stepNote) } : {}),
   }
 }
 
@@ -206,15 +213,16 @@ export async function buildSnapshot($: EngineInterface): Promise<Snapshot> {
   const total = f ? totalOf(f) : 0
   return {
     v: 1,
-    session_id: cap(self.sessionId || self.tag),
+    session_id: mineOf(self),
     updated: await $.clock.now(),
+    started: self.startedAt,
     ...(key || title ? { epic: { key, title } } : {}),
-    tasks: { done: Math.min(f?.done ?? 0, total), total },
+    tasks: { done: Math.min(nonNeg(f?.done ?? 0), nonNeg(total)), total: nonNeg(total) },
     ...(act ? { active: { key: cap(act.key, KEY_CAP), gate: act.gate, round: cap(roundLabel(act), ROUND_CAP), ...(verdict ? { verdict } : {}) } } : {}),
     crew: running.slice(-MAX_AGENTS).map(a => ({ persona: cap(a.type), avatar: resolveAvatar(a.type, tierOfRun(a), currentRegistry()).costume })),
     agents: list.slice(-MAX_AGENTS).map(capRun),
     ctx_pct: Math.max(0, Math.min(100, Math.round(m.ctxPct || 0))),
-    est_cost_usd: costed.reduce((s, a) => s + a.costUsd, 0),
+    est_cost_usd: nonNeg(costed.reduce((s, a) => s + a.costUsd, 0)),
     rate_label: cap(totalLabel(costed.map(a => a.model), priced.rates, priced.label), LABEL_CAP),
     state: m.blocked ? 'waiting' : running.length > 0 || m.isBusy ? 'working' : 'idle',
     ...(m.blocked ? { blocked: cap(m.blocked) } : {}),
@@ -244,13 +252,24 @@ async function putAtomic($: EngineInterface, w: Writer, path: string, text: stri
 
 // fleet.md's successor starts in the same worktree while its predecessor stays open (only
 // retitled), so both would write the one file and the master's row would flip between
-// them. Before each write the file is read: written by another session after this writer
-// started, it is a successor's, and this writer yields for good.
+// them. Before each write the file is read: written by another session that FIRST started
+// after this one (its `started`, ties broken by session id), it is a successor's, and this
+// writer yields for good. Both sides keep their first start across reloads, so the order
+// in which they (re)start or write never changes who keeps the row.
+export const isSuccessorOf = (on: { session_id?: unknown; started?: unknown }, mine: string, myStart: number): boolean =>
+  typeof on.session_id === 'string' &&
+  on.session_id !== mine &&
+  typeof on.started === 'number' &&
+  Number.isFinite(on.started) &&
+  (on.started > myStart || (on.started === myStart && on.session_id > mine))
+
+const mineOf = (w: Writer): string => cap(w.sessionId || w.tag)
+
 async function isSucceeded($: EngineInterface, w: Writer, path: string): Promise<boolean> {
   try {
     const text = await $.fs.read(path)
-    const on = typeof text === 'string' ? (JSON.parse(text) as { session_id?: unknown; updated?: unknown }) : null
-    return !!on && typeof on.session_id === 'string' && on.session_id !== cap(w.sessionId || w.tag) && typeof on.updated === 'number' && on.updated > w.startedAt
+    const on = typeof text === 'string' ? (JSON.parse(text) as unknown) : null
+    return typeof on === 'object' && on !== null && isSuccessorOf(on, mineOf(w), w.startedAt)
   } catch {
     return false // no file yet, or one this writer cannot read: write it
   }
@@ -265,7 +284,8 @@ async function flushTo($: EngineInterface, w: Writer): Promise<void> {
     w.isYielded = true
     return
   }
-  await putAtomic($, w, path, JSON.stringify(s))
+  // The writer owns `started`: its first start, whatever the snapshot was built with.
+  await putAtomic($, w, path, JSON.stringify({ ...s, started: nonNeg(w.startedAt) }))
 }
 
 /** Writes `s` for writer `w`: at once when 2 s have passed since its last write, else once they are up (the newest snapshot wins). */
@@ -306,6 +326,28 @@ export async function changed($: EngineInterface): Promise<void> {
   }
 }
 
+// The session's first start, per session id, in `$.store` (which outlives a reload and the
+// process): a reload, a respawn or a resume of the same session keeps it, so a restarted
+// predecessor never looks newer than the successor that started after it. The newest 32
+// sessions' starts are kept; a session with no id is not kept (it would share one key).
+const STARTED_PREFIX = 'fleet.started:'
+const STARTED_KEEP = 32
+
+export async function firstStart($: EngineInterface, tag: string, now: number): Promise<number> {
+  if (!tag) return now
+  const key = STARTED_PREFIX + tag
+  try {
+    const had = await $.store.get(key)
+    if (typeof had === 'number' && Number.isFinite(had) && had > 0 && had <= now) return had
+    await $.store.set(key, now)
+    const keys = (await $.store.keys()).filter(k => k.startsWith(STARTED_PREFIX) && k !== key)
+    for (const old of keys.slice(0, Math.max(0, keys.length - (STARTED_KEEP - 1)))) await $.store.delete(old)
+  } catch {
+    // No store: this load's start stands.
+  }
+  return now
+}
+
 /** At session start: a Marvin session finds its git-dir, writes its first snapshot and keeps a heartbeat. */
 export async function startWriter($: EngineInterface): Promise<void> {
   Object.assign(self, newWriter())
@@ -317,7 +359,8 @@ export async function startWriter($: EngineInterface): Promise<void> {
   } catch {
     id = ''
   }
-  Object.assign(self, newWriter(await gitDirOf($), id, await $.clock.now()))
+  const tag = newWriter('', id).tag
+  Object.assign(self, newWriter(await gitDirOf($), id, await firstStart($, id ? tag : '', await $.clock.now())))
   if (!self.gitDir) return
   await changed($)
   $.clock.every(HEARTBEAT_MS, () => void changed($))

@@ -2,6 +2,12 @@ import type { MarvinPersonas } from 'marvin'
 
 export const STEP_TOOL = 'mcp__marvin-progress__step'
 
+/** The most steps a worker's `done` or `total` may say; anything past it is not a count. */
+export const STEP_MAX = 1000
+
+/** A `step` call's `done` or `total`: a whole number in 0..STEP_MAX, else undefined (keep the previous). */
+export const stepCount = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= STEP_MAX ? v : undefined)
+
 // Built-in copy of the kit's `STEP_TEXT` (hooks/progress/contract.ts), verbatim. Marvin
 // publishes the same text as `personas.step_text`; this is the fallback when it does not.
 export const STEP_FALLBACK =

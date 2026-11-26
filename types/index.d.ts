@@ -106,6 +106,8 @@ export type Snapshot = {
   v: 1
   session_id: string
   updated: number
+  /** When the writing session first started (kept across its reloads): who keeps a shared worktree's file. */
+  started?: number
   epic?: { key: string; title: string }
   tasks: { done: number; total: number }
   active?: { key: string; gate: Gate | null; round: string; verdict?: string }

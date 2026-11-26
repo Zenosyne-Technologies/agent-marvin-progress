@@ -6,7 +6,7 @@ import { registerBand } from './band'
 import { registerFleetPane } from './fleet/pane'
 import { startReader } from './fleet/reader'
 import { noteMainEnd, noteMainStep, registerMainLoop } from './fleet/mainloop'
-import { changed, startWriter } from './fleet/writer'
+import { cap, changed, startWriter } from './fleet/writer'
 import { norm, windowOf } from './draw'
 import { mergeFlow } from './flow'
 import type { ProgressInput } from './flow'
@@ -14,7 +14,7 @@ import { registerPane } from './pane'
 import { costOf, loadRates } from './pricing'
 import { gateOf, knownLists, parseRunPath } from './runpath'
 import { PANEL_DEFAULT, PRICING_DEFAULT, autoOpen, detectLang, marvinSession, openPane, refreshRegistry, setLang, togglePane, tr } from './state'
-import { STEP_TOOL, withStep } from './step'
+import { STEP_TOOL, stepCount, withStep } from './step'
 import { parseVerdict } from './verdict'
 
 const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
@@ -178,9 +178,11 @@ export const register: Register = (on, options) => {
     return { result: !next ? "ok" : next.isFinished ? `ok: ${tr().done}` : total ? `ok: ${next.done}/${total}` : "ok" }
   })
 
-  // A worker's own progress: the call runs in the worker's loop, so agentId names it.
+  // A worker's own progress: the call runs in the worker's loop, so agentId names it. The
+  // schema is advice to the model, not a check: `done`/`total` other than a whole number in
+  // 0..1000 keep their previous value, and a `note` that is not a string is no note.
   on('tool.call', { tool: STEP_TOOL }, async ($, e) => {
-    const input = e as unknown as { done?: number; total?: number; note?: string }
+    const input = e as unknown as { done?: unknown; total?: unknown; note?: unknown }
     const agentId = e.agentId
     if (!agentId) return { result: 'ignored: only subagents report steps' }
     let matched = false
@@ -188,9 +190,10 @@ export const register: Register = (on, options) => {
       list.map(a => {
         if (a.agentId !== agentId) return a
         matched = true
-        const total = Math.max(0, Math.round(input.total ?? a.stepTotal ?? 0))
-        const done = Math.max(0, Math.round(input.done ?? a.stepDone ?? 0))
-        return { ...a, stepTotal: total, stepDone: total ? Math.min(total, done) : done, stepNote: input.note?.trim() || undefined }
+        const total = stepCount(input.total) ?? a.stepTotal ?? 0
+        const done = stepCount(input.done) ?? a.stepDone ?? 0
+        const note = typeof input.note === 'string' ? cap(input.note.trim()) : ''
+        return { ...a, stepTotal: total, stepDone: total ? Math.min(total, done) : done, stepNote: note || undefined }
       }),
     )
     return { result: matched ? 'ok' : `ignored: no panel row for agent ${agentId}` }

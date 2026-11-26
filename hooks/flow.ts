@@ -2,6 +2,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Gate } from 'marvin'
 
 import type { AgentRun, Flow, PlannedTask, TaskState } from '../types'
+import { SESSION_LITERAL } from './kit-literals'
 
 // The flow model: what the orchestrator reports through `progress` (milestone, epic, the
 // planned tasks, which ones closed) and what the runs show (each task's gate, round and
@@ -93,7 +94,7 @@ export const flowTitle = (f: Flow | null, parts: { milestone: boolean; epic: boo
 // ---------------------------------------------------------------------------
 // Marvin detection: the run-state hooks' own gate (marvin-runs-sync.sh --session-start).
 
-export const SESSION_LITERAL = '.marvin/runs/<session>/'
+export { SESSION_LITERAL }
 
 /** A Marvin session: the repo root's `.marvin/agents/briefing.md` names the per-session run folder. */
 export async function isMarvinSession($: EngineInterface): Promise<boolean> {
