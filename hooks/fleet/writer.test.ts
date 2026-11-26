@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import { checkSnapshot } from './reader'
-import { capRun, isSuccessorOf, newWriter, parseMarker, writeSnapshotTo } from './writer'
+import { cap, capRun, isSuccessorOf, newWriter, parseMarker, writeSnapshotTo } from './writer'
 import { FakeFs, NOW, ROOT, WT, snap, standIn, world } from './test-world'
 
 const PROGRESS = 'mcp__marvin-progress__progress'
@@ -261,4 +261,15 @@ test('fleet: capRun clamps every number into what the reader accepts', () => {
   expect(checkSnapshot({ ...snap(), started: 1e16 })).toBeNull()
   expect(checkSnapshot({ ...snap(), started: 'x' })).toBeNull()
   expect(checkSnapshot(snap({ started: NOW }))).not.toBeNull()
+})
+
+// C1 controls and the bidi embeddings, overrides and isolates: stripped by the writer,
+// and a file holding one is dropped by the reader (one shared regex).
+test('fleet: C1 and bidi controls', () => {
+  for (const bad of ['\u0085', '\u009b31m', '‮', '‪', '⁦', '⁩']) {
+    expect(cap(`a${bad}b`)).toBe(`a${bad.slice(1)}b`)
+    expect(checkSnapshot(snap({ epic: { key: 'AOS-10', title: `x${bad}` } }))).toBeNull()
+  }
+  // Hebrew, a mark that is not an override, and an emoji stand.
+  expect(checkSnapshot(snap({ epic: { key: 'AOS-10', title: 'צי ‎🦀' } }))).not.toBeNull()
 })

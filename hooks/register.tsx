@@ -71,6 +71,13 @@ const linkOf = (link: RunLink | null, gate: AgentRun['gate'], list: readonly Age
   return { link, gate, round: link.attempt ?? Math.max(1, builds), isRoundLocal: link.attempt === undefined }
 }
 
+// The `marvin:*` Agent calls counted in `inflight` and not yet spawned. Module scope: a
+// reload starts it empty (and `inflight` never drops below 0).
+const undispatched = new Set<string>()
+async function settleDispatch($: EngineInterface, id: string): Promise<void> {
+  if (undispatched.delete(id)) await update($, inflight, n => Math.max(0, n - 1))
+}
+
 export const register: Register = (on, options) => {
   // First, so the main-loop hooks are outermost: each sees the state the others left.
   registerMainLoop(on)
@@ -109,6 +116,9 @@ export const register: Register = (on, options) => {
           finished: { type: 'boolean', description: 'True once the epic is closed.' },
         },
       },
+      // In the orchestrator's tool list, not behind ToolSearch: the kit tells it to call
+      // `progress` only when it is listed there (progress-panel.md).
+      isDeferred: false,
     })
     await $.tool.register({
       name: 'step',
@@ -200,16 +210,20 @@ export const register: Register = (on, options) => {
   })
 
   // Safety net: a Marvin dispatch moves the band (its faint layer) before the spawn lands,
-  // even when the orchestrator never reports a flow.
+  // even when the orchestrator never reports a flow. It counts only until the spawn: from
+  // then the run itself is tracked (a foreground Agent call lasts the whole run, and would
+  // otherwise count twice). `undispatched` holds the calls not yet spawned, by tool_use_id.
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
     if (!isMarvinType(String(e.subagent_type ?? ''))) return next(e)
     if (!(await marvinSession($))) return next(e)
+    const id = String(e.tool_use_id ?? '')
+    undispatched.add(id)
     await update($, inflight, n => n + 1)
     await update($, panel, p => ({ ...p, isBandDismissed: false }))
     try {
       return await next(e)
     } finally {
-      await update($, inflight, n => Math.max(0, n - 1))
+      await settleDispatch($, id)
     }
   })
 
@@ -220,6 +234,7 @@ export const register: Register = (on, options) => {
     const started = await next(isMarvinType(e.subagentType) ? { ...e, prompt: withStep(e.prompt, regBefore) } : e)
     if (started.deny !== undefined) return started
 
+    await settleDispatch($, String(e.tool_use_id ?? ''))
     const reg = await refreshRegistry($)
     const isMarvin = await marvinSession($)
     const isWorker = isMarvin && isMarvinType(e.subagentType)

@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const PLUGIN = 'marvin-progress'
 const PROGRESS = 'mcp__marvin-progress__progress'
@@ -80,3 +80,26 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(next).toMatchObject({ result: 'ok: 0/1' })
   })
 }
+
+// Both tools sit in the tool list itself, never behind ToolSearch: the kit tells the
+// orchestrator to call `progress` only when it is listed, and workers never look for `step`.
+test('tools: progress and step are not deferred', async ($, on) => {
+  const registered: { name: string; isDeferred?: boolean }[] = []
+  on('tool.register', ((_$: unknown, e: { name: string; isDeferred?: boolean }) => {
+    registered.push(e)
+    return { value: {} }
+  }) as never)
+  mock.clock(on)
+  mock.store(on)
+  mock.env(on, { LANG: 'en_US.UTF-8' })
+  on('settings.read', async () => ({ value: {} }) as never)
+  on('session.start', async () => ({ cwd: '/repo' }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('session.repo', () => ({ value: null }) as never)
+  on('session.cwd', () => ({ value: '/repo' }) as never)
+  await $.session.start({ source: 'startup', cwd: '/repo', surface: 'terminal', isInteractive: true } as never)
+  expect(registered.map(r => [r.name, r.isDeferred])).toEqual([
+    ['progress', false],
+    ['step', false],
+  ])
+})

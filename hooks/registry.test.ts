@@ -72,3 +72,11 @@ test('tier: registry published after session start reaches the panel', async ($,
   const ui = await $.ui.mount({ plugin: 'marvin-progress', surface: 'terminal', component: 'Pane', requestId: 'marvin-agents', props: { title: '', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} } })
   expect(await ui.find({ type: 'Text', text: /ladder · Opus 5\.5/ })).toBeTruthy()
 })
+
+// A persona published without an effort (or with one that is not a string) draws its model alone.
+test('tier: planned model never draws undefined', async () => {
+  const reg = await readRegistry(seed({ ...REG, personas: [{ name: 'marvin:developer', tier: 'heavy', model: 'Opus 5.5', gate: 'build' }, { ...persona('marvin:ponytail', 'micro', 'Haiku 5.5', ''), effort: 7 }] }))
+  expect(plannedModel('marvin:developer', reg)).toBe('Opus 5.5')
+  expect(plannedModel('marvin:ponytail', reg)).toBe('Haiku 5.5')
+  expect(plannedModel('marvin:developer', { ...REG, personas: [{ ...persona('marvin:developer', 'heavy', 'Opus 5.5', 'x'), effort: undefined }] } as never)).toBe('Opus 5.5')
+})

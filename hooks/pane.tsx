@@ -2,39 +2,13 @@ import { atom, read, update } from 'claude-code'
 import type { Elements, On } from 'claude-code'
 
 import type { AgentRun, Flow, Panel, PlannedTask } from '../types'
-import {
-  FONT,
-  LINE_H,
-  STATUS_GLYPH,
-  ctxBar,
-  ctxOf,
-  elapsed,
-  endText,
-  fitText,
-  fmtCost,
-  fmtTime,
-  fmtTokens,
-  gridSvg,
-  gridTiles,
-  headerHeight,
-  modelName,
-  mx,
-  progressOf,
-  rowCrab,
-  runModel,
-  startText,
-  statusMark,
-  svg,
-  textWidth,
-  xml,
-} from './draw'
-import { GENERIC, resolveAvatar, tierColor } from './avatar'
-import type { Avatar } from './avatar'
+import { LINE_H, STATUS_GLYPH, ctxBar, ctxOf, elapsed, fmtCost, fmtTime, fmtTokens, gridSvg, gridTiles, headerHeight, modelName, progressOf } from './draw'
+import { tierColor } from './avatar'
 import { glyphOf } from './costumes'
 import { flowTitle, gateStrip } from './flow'
+import { agentSvg, avatarOfRun, compactSvg, headerSvg, metaOf, nameOf, plannedAvatar, plannedMeta, plannedSvg, plannedTier, totals } from './pane-svg'
 import { totalLabel } from './pricing'
-import { plannedModel, tierOf } from './registry'
-import { FLEET_DEFAULT, PANEL_DEFAULT, PRICING_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, tierWord, tr } from './state'
+import { FLEET_DEFAULT, PANEL_DEFAULT, PRICING_DEFAULT, isRtl, refreshRegistry, tierOfRun, tierWord, tr } from './state'
 
 // The agents pane: Running, Planned and Done (collapsible). Marvin runs group under their
 // issue key with the key's gate strip; a `marvin:*` run with no own run path groups as
@@ -48,8 +22,6 @@ const pricing = atom({ plugin: 'marvin-progress', key: 'pricing' } as const, PRI
 const fleet = atom({ plugin: 'marvin-progress', key: 'fleet' } as const, FLEET_DEFAULT)
 
 type Group = { id: string; head: string; strip: string; runs: AgentRun[] }
-
-const bare = (type: string): string => type.replace(/^marvin:/, '')
 
 const groupsOf = (runs: readonly AgentRun[], all: readonly AgentRun[], f: Flow | null): Group[] => {
   const s = tr()
@@ -76,132 +48,6 @@ const groupsOf = (runs: readonly AgentRun[], all: readonly AgentRun[], f: Flow |
 const plannedOf = (f: Flow | null, list: readonly AgentRun[]): PlannedTask[] => {
   if (!f || f.isFinished) return []
   return f.tasks.filter(t => !f.closed.includes(t.key) && !list.some(a => a.link?.key === t.key))
-}
-
-const plannedTier = (t: PlannedTask): string => (t.persona ? tierOf(t.persona, '', currentRegistry()) : 'other')
-
-// Each crab is its persona's own declaration (avatar.ts); a planned task with no persona is the generic crab.
-const avatarOfRun = (a: AgentRun): Avatar => resolveAvatar(a.type, tierOfRun(a), currentRegistry())
-const plannedAvatar = (t: PlannedTask): Avatar => (t.persona ? resolveAvatar(t.persona, plannedTier(t), currentRegistry()) : GENERIC)
-
-const totals = (list: readonly AgentRun[], at: number) => {
-  const cost = list.reduce((s, a) => s + a.costUsd, 0)
-  const tokens = list.reduce((s, a) => s + a.tokens, 0)
-  const start = Math.min(...list.map(a => a.startedAt))
-  const end = Math.max(...list.map(a => a.endedAt ?? Math.max(at, a.startedAt)))
-  return { cost, tokens, time: list.length ? end - start : 0 }
-}
-
-// A Marvin run's name is its persona; anything else its description.
-const nameOf = (a: AgentRun): string => {
-  if (a.link) return `${a.link.persona}${a.link.slice ? ` · ${a.link.slice}` : ''}`
-  return a.type.startsWith('marvin:') && a.isUnlinked ? bare(a.type) : a.description || a.type
-}
-
-// tier · model · effort · rung · round · verdict, as far as known.
-const metaOf = (a: AgentRun): string[] => {
-  const s = tr()
-  const meta = [runModel(a)]
-  if (a.link?.rung) meta.push(`${s.rung} ${a.link.rung}`)
-  if (a.link) meta.push(a.isRoundLocal ? `~${a.round}` : `r${a.round}`)
-  else if (a.round > 1) meta.push(`${s.round} ${a.round}`)
-  if (a.gate?.startsWith('validate-') && a.status !== 'running') meta.push(`${s.verdict} ${a.verdict ?? '?'}`)
-  if (a.status === 'failed') meta.push(s.failed)
-  return meta
-}
-
-// --- desktop drawings: each row is one SVG, as the band above the prompt is.
-
-const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>, label: string): string => {
-  const s = tr()
-  const gap = 6
-  const tw = (W - gap * 2) / 3
-  const top = title ? 28 : 0
-  const tile = (i: number, k: string, v: string) =>
-    `<rect class="tile" x="${mx(W, i * (tw + gap), tw)}" y="${top}" width="${tw}" height="40" rx="8"/>
-<text class="s" ${startText(W, i * (tw + gap) + 9, top + 16)} font-family="${FONT}" font-size="11">${xml(k)}</text>
-<text class="t" ${startText(W, i * (tw + gap) + 9, top + 33, false)} font-family="${FONT}" font-size="15" font-weight="600" font-variant-numeric="tabular-nums">${v}</text>`
-  return svg(
-    W,
-    headerHeight(title),
-    `${title ? `<text class="t" ${startText(W, 0, 15)} font-family="${FONT}" font-size="14" font-weight="600">${xml(fitText(title, 14, W))}</text>` : ''}
-${tile(0, fitText(`${s.cost} · ${label}`, 11, tw - 18), '≈' + fmtCost(t.cost))}${tile(1, s.tokens, fmtTokens(t.tokens))}${tile(2, s.time, fmtTime(t.time))}`,
-  )
-}
-
-/** One run's row on the desktop; the fleet pane draws a child's runs with it too. */
-export const agentSvg = (W: number, a: AgentRun, at: number): string => {
-  const s = tr()
-  const tier = tierOfRun(a)
-  const color = tierColor(tier)
-  const ctx = ctxOf(a)
-  const textW = W - 42 - 22
-  const progress = progressOf(a)
-  const stats = `${s.ctx} ${ctx}% · ${fmtTokens(a.contextTokens)}  ≈${fmtCost(a.costUsd)}  ${fmtTime(elapsed(a, at))}`
-  const steps = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' · ' + a.stepNote : ''}` : ''
-  const stepsW = Math.max(0, textW - textWidth(stats, 11) - 12)
-  // Without reported steps the bar falls back to the context, drawn grey.
-  const fillW = Math.round(textW * (progress ?? ctx / 100))
-  const name = nameOf(a)
-  const sub = a.link || a.isUnlinked ? a.description : ''
-  return svg(
-    W,
-    66,
-    `${rowCrab(W, 0, 14, avatarOfRun(a), false, a.status === 'running')}
-<text class="t" ${startText(W, 42, 18)} font-family="${FONT}" font-size="13" font-weight="600">${xml(fitText(name, 13, textW))}${sub ? `<tspan class="s" font-weight="400">  ${xml(fitText(sub, 12, Math.max(0, textW - textWidth(name, 13) - 12)))}</tspan>` : ''}</text>
-<text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tier === 'other' ? a.type : tierWord(tier))}</tspan><tspan class="s">  ${xml(metaOf(a).join('  ·  '))}</tspan></text>
-${steps && stepsW > 30 ? `<text class="t" ${startText(W, 42, 49)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${xml(fitText(steps, 11, stepsW))}</text>` : ''}
-<text class="s" ${endText(W, 42 + textW, 49, true)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${stats}</text>
-<rect class="k" x="${mx(W, 42, textW)}" y="55" width="${textW}" height="4" rx="2"/><rect${progress === null ? ' class="m"' : ''} x="${mx(W, 42, fillW)}" y="55" width="${fillW}" height="4" rx="2"${progress === null ? '' : ` fill="${color}"`}/>
-${statusMark(mx(W, W - 8), 16, a.status, color)}
-<line class="ln" x1="0" y1="65.5" x2="${W}" y2="65.5"/>`,
-  )
-}
-
-const plannedMeta = (t: PlannedTask): string[] => {
-  const meta: string[] = []
-  if (t.size) meta.push(`size ${t.size}`)
-  if (t.persona) meta.push(bare(t.persona))
-  const model = t.persona ? plannedModel(t.persona, currentRegistry()) : ''
-  if (model) meta.push(model)
-  if (t.after.length) meta.push(`${tr().after} ${t.after.join(', ')}`)
-  return meta
-}
-
-const plannedSvg = (W: number, t: PlannedTask): string => {
-  const tier = plannedTier(t)
-  const color = tierColor(tier)
-  const textW = W - 42 - 22
-  return svg(
-    W,
-    46,
-    `${rowCrab(W, 0, 6, plannedAvatar(t), true)}
-<text class="s" ${startText(W, 42, 18)} font-family="${FONT}" font-size="13" font-weight="600">${xml(fitText(`${t.key} · ${t.title}`, 13, textW))}</text>
-<text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tierWord(tier))}</tspan><tspan class="m">  ${xml(plannedMeta(t).join('  ·  '))}</tspan></text>
-${statusMark(mx(W, W - 8), 16, 'planned', color)}
-<line class="ln" x1="0" y1="45.5" x2="${W}" y2="45.5"/>`,
-  )
-}
-
-const compactSvg = (W: number, list: readonly AgentRun[], planned: readonly PlannedTask[], t: ReturnType<typeof totals>): string => {
-  const icons = [
-    ...list.filter(a => a.status === 'running').map(a => ({ k: avatarOfRun(a), c: tierColor(tierOfRun(a)), s: 'running', dim: false })),
-    ...list.filter(a => a.status !== 'running').map(a => ({ k: avatarOfRun(a), c: tierColor(tierOfRun(a)), s: a.status, dim: false })),
-    ...planned.map(p => ({ k: plannedAvatar(p), c: tierColor(plannedTier(p)), s: 'planned', dim: true })),
-  ]
-  const fit = Math.max(1, Math.floor((W - 150) / 36))
-  const shown = icons.slice(0, fit)
-  const more = icons.length - shown.length
-  const body = shown
-    .map((ic, i) => rowCrab(W, i * 36, 0, ic.k, ic.dim, ic.s === 'running') + (ic.s === 'running' ? `<circle class="live" cx="${mx(W, i * 36 + 32)}" cy="4" r="3" fill="${ic.c}"/>` : ''))
-    .join('')
-  const x = shown.length * 36 + (more ? 4 : 0)
-  return svg(
-    W,
-    32,
-    `${body}${more ? `<text class="s" ${startText(W, x, 21, false)} font-family="${FONT}" font-size="12">+${more}</text>` : ''}
-<text class="s" ${endText(W, W, 21)} font-family="${FONT}" font-size="12" font-variant-numeric="tabular-nums">≈${fmtCost(t.cost)} · ${fmtTokens(t.tokens)} · ${fmtTime(t.time)}</text>`,
-  )
 }
 
 type Ink = Pick<Elements['terminal'], 'Box' | 'Text'>

@@ -15,7 +15,8 @@ export async function readRegistry($: EngineInterface): Promise<MarvinPersonas |
     const got = await $.state.get({ plugin: 'marvin', key: 'personas' } as const)
     const v = got?.value as MarvinPersonas | null | undefined
     if (!got || got.version === 0 || !v || typeof v !== 'object' || !Array.isArray(v.personas)) return null
-    return { ...v, personas: v.personas.filter(isPersona) }
+    // `effort` is drawn after the model: anything but a string is none.
+    return { ...v, personas: v.personas.filter(isPersona).map(p => (typeof p.effort === 'string' ? p : { ...p, effort: '' })) }
   } catch {
     return null
   }
@@ -37,8 +38,8 @@ export function tierOf(subagentType: string, model: string, reg: MarvinPersonas 
   return 'other'
 }
 
-// "Opus 5.5 · medium" as the registry plans it for a persona; '' when it names none.
+// "Opus 5.5 · medium" as the registry plans it for a persona, an empty part left out; '' when it names none.
 export function plannedModel(persona: string, reg: MarvinPersonas | null): string {
   const p = personaOf(persona, reg)
-  return p ? `${p.model} · ${p.effort}` : ''
+  return p ? [p.model, p.effort].filter(s => typeof s === 'string' && s.trim() !== '').join(' · ') : ''
 }

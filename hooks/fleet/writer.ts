@@ -36,9 +36,12 @@ export const EPIC_KEY = /^[A-Za-z][A-Za-z0-9]*-[0-9]+$/
 export const MAX_NUM = 1e15
 const nonNeg = (v: number): number => (Number.isFinite(v) ? Math.min(Math.max(v, 0), MAX_NUM) : 0)
 
-// C0 controls but tab and newline, DEL, and lone surrogates: a drawn string holding one is
-// refused, and with it the whole tree, so the writer strips them and the reader drops a file with any.
-export const UNSAFE = /[\u0000-\u0008\u000B-\u001F\u007F]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+// C0 controls but tab and newline, DEL, C1 controls, and lone surrogates (a drawn string
+// holding one is refused, and with it the whole tree), plus the bidi embeddings, overrides and
+// isolates (U+202A-U+202E, U+2066-U+2069), which would reorder the rest of a row: the writer
+// strips them all and the reader drops a file with any (one regex, shared).
+export const UNSAFE =
+  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
 const UNSAFE_ALL = new RegExp(UNSAFE.source, 'g')
 
 /** Safe and within `max` UTF-16 units: clipped, never splitting a surrogate pair. */

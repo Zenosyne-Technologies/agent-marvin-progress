@@ -45,7 +45,8 @@ const cleanTasks = (v: unknown): PlannedTask[] | undefined => {
     const persona = typeof t.persona === 'string' && PERSONA.test(t.persona.trim()) ? t.persona.trim() : undefined
     out.push({ key: k, title, ...(size ? { size } : {}), ...(persona ? { persona } : {}), after: keys(t.after, MAX_AFTER) })
   }
-  return out
+  // `[]` clears the plan; a non-empty list with not one valid task is no list (keeps it).
+  return v.length > 0 && out.length === 0 ? undefined : out
 }
 
 const blank = (): Flow => ({ tasks: [], closed: [], done: 0, isFinished: false })

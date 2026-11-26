@@ -245,3 +245,37 @@ test('verdict: errored validator changes no task state', async ($, on) => {
     expect(band).not.toContain('✗')
   }
 })
+
+// A non-empty `tasks` whose entries are all invalid says nothing: the plan stands. `[]` clears it.
+test('flow: an all-invalid task list keeps the plan', () => {
+  const f = mergeFlow(null, { epic: 'E', tasks: [{ key: 'AOS-1', title: 'One', after: [] }] })
+  expect(mergeFlow(f, { tasks: [{ title: 'no key' }, 7, { key: '../x', title: 'bad' }] }).tasks.map(t => t.key)).toEqual(['AOS-1'])
+  expect(mergeFlow(f, { tasks: [] }).tasks).toEqual([])
+})
+
+// The safety net counts a `marvin:*` Agent call only until its spawn: a foreground dispatch
+// lasts the whole run, and from the spawn on the run itself is what the band counts.
+test('flow: a foreground dispatch is counted once', async ($, on) => {
+  world(on)
+  const gate = () => {
+    let open = () => undefined as unknown
+    const shut = new Promise(resolve => (open = resolve as () => unknown))
+    return { shut, open }
+  }
+  const reached = gate()
+  const running = gate()
+  // Core's Agent tool, foreground: it returns only once the run has finished.
+  on('tool.call', { tool: 'Agent' }, async () => {
+    reached.open()
+    await running.shut
+    return { result: 'done' }
+  })
+  const call = $.tool.call({ tool: 'Agent', tool_use_id: 'fg-1', subagent_type: 'marvin:developer', description: 'unlinked run', prompt: 'Do it.' } as never)
+  await reached.shut
+  expect(await drawn($, 'terminal', BAND)).toContain('1 dispatching') // before the spawn: the net shows it
+  await $.agent.spawn({ tool_use_id: 'fg-1', prompt: 'Do it.', description: 'unlinked run', subagentType: 'marvin:developer', provider: 'engine', parentModel: 'claude-opus-5-5', background: false, fork: false } as never)
+  for (const surface of SURFACES) expect(await drawn($, surface, BAND)).not.toContain('dispatching') // spawned: the run counts, the net no longer
+  running.open()
+  await call
+  for (const surface of SURFACES) expect(await drawn($, surface, BAND)).not.toContain('dispatching')
+})
