@@ -1,9 +1,8 @@
-import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On } from 'claude-code'
+import { atom, read } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
 
-import type { AgentRun, MainLoop, Snapshot } from '../../types'
+import type { AgentRun, Snapshot } from '../../types'
 import { resolveAvatar } from '../avatar'
-import { windowOf } from '../draw'
 import { activeTask, clip, roundLabel, taskStates, totalOf } from '../flow'
 import { totalLabel } from '../pricing'
 import { MAIN_DEFAULT, PRICING_DEFAULT, currentRegistry, marvinSession, tierOfRun } from '../state'
@@ -14,7 +13,8 @@ export type { Snapshot } from '../../types'
 // Marvin session writes `<its git-dir>/marvin-progress.json` beside the fleet marker, on
 // each state change at most once per 2 s, plus a heartbeat every 60 s. Inside `.git`, the
 // file is never committed, and git removes it with its worktree's admin folder. A master
-// (reader.ts) reads its children's files; nothing here is ever shown to a model.
+// (reader.ts) reads its children's files; nothing here is ever shown to a model. The main
+// loop's own facts (context fill, a blocking prompt) are kept by mainloop.ts.
 
 const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'marvin-progress', key: 'agents' } as const, [])
@@ -23,18 +23,23 @@ const main = atom({ plugin: 'marvin-progress', key: 'main' } as const, MAIN_DEFA
 
 export const STATUS_FILE = 'marvin-progress.json'
 export const MARKER = 'marvin-fleet'
+/** One cap per field, shared by the writer (which clips to it) and the reader (which drops a file past it). */
 export const CAP = 120
+export const KEY_CAP = 40
+export const ROUND_CAP = 16
+export const LABEL_CAP = 60
 export const MAX_AGENTS = 30
 export const THROTTLE_MS = 2000
 export const HEARTBEAT_MS = 60_000
 export const EPIC_KEY = /^[A-Za-z][A-Za-z0-9]*-[0-9]+$/
 
-// The main-loop tools that put a question to the person (the session is blocked while they run).
-const QUESTION_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode'])
-// The tools whose call changes what the file says (the flow, a worker's steps, a dispatch).
-const WATCHED = new Set(['mcp__marvin-progress__progress', 'mcp__marvin-progress__step', 'Agent'])
+// C0 controls but tab and newline, DEL, and lone surrogates: a drawn string holding one is
+// refused, and with it the whole tree, so the writer strips them and the reader drops a file with any.
+export const UNSAFE = /[\u0000-\u0008\u000B-\u001F\u007F]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+const UNSAFE_ALL = new RegExp(UNSAFE.source, 'g')
 
-const cap = (s: string, max = CAP): string => clip(s, max)
+/** Safe and within `max` UTF-16 units: clipped, never splitting a surrogate pair. */
+export const cap = (s: string, max = CAP): string => clip(s.replace(UNSAFE_ALL, ''), max).replace(UNSAFE_ALL, '')
 
 // ---------------------------------------------------------------------------
 // The marker and the git-dir.
@@ -52,7 +57,7 @@ export function parseMarker(text: string): Marker | null {
   if (role === 'master') return { role }
   if (role !== 'child') return null
   const epic = kv.get('epic') ?? ''
-  return EPIC_KEY.test(epic) ? { role, epic } : { role }
+  return EPIC_KEY.test(epic) && epic.length <= KEY_CAP ? { role, epic } : { role }
 }
 
 const trimDir = (p: string): string => (p.length > 1 ? p.replace(/[\\/]+$/, '') : p)
@@ -109,17 +114,41 @@ export async function readMarker($: EngineInterface, dir: string): Promise<Marke
 }
 
 // ---------------------------------------------------------------------------
-// Module scope, set again by session.start on every (re)load.
+// One writer's state. The session's own is `self`, set again by session.start on every
+// (re)load; the functions take it explicitly, so two writers sharing one git-dir (a
+// handed-off predecessor and its successor) can be exercised side by side.
 
-let gitDir = ''
-let sessionTag = 'session'
-let sessionId = ''
+export type Writer = {
+  gitDir: string
+  sessionId: string
+  /** The session id as a file-name tag (the temp file's suffix). */
+  tag: string
+  /** When this writer started: a later write by another session means a successor. */
+  startedAt: number
+  lastWrite: number
+  isPending: boolean
+  queued: Snapshot | null
+  /** A successor took the file over: this writer never writes again. */
+  isYielded: boolean
+}
+
+export const newWriter = (gitDir = '', sessionId = '', startedAt = 0): Writer => ({
+  gitDir,
+  sessionId,
+  tag: (sessionId.replace(/[^A-Za-z0-9_-]/g, '') || 'session').slice(0, 64),
+  startedAt,
+  lastWrite: 0,
+  isPending: false,
+  queued: null,
+  isYielded: false,
+})
+
+const self: Writer = newWriter()
 let isWriter = false
-let lastWrite = 0
-let isPending = false
-let queued: Snapshot | null = null
 
-export const ownGitDir = (): string => gitDir
+export const ownGitDir = (): string => self.gitDir
+/** Whether this session writes a status file (a Marvin session that found its git-dir and was not succeeded). */
+export const isWriting = (): boolean => isWriter && !!self.gitDir && !self.isYielded
 
 /** A run as the file carries it: known fields only, every string capped. */
 export function capRun(a: AgentRun): AgentRun {
@@ -144,7 +173,7 @@ export function capRun(a: AgentRun): AgentRun {
     ...(l
       ? {
           link: {
-            key: cap(l.key),
+            key: cap(l.key, KEY_CAP),
             persona: cap(l.persona),
             ...(l.rung ? { rung: cap(l.rung) } : {}),
             ...(l.attempt !== undefined ? { attempt: l.attempt } : {}),
@@ -167,26 +196,26 @@ export async function buildSnapshot($: EngineInterface): Promise<Snapshot> {
   const list = await read($, agents)
   const priced = await read($, pricing)
   const m = await read($, main)
-  const marker = gitDir ? await readMarker($, gitDir) : null
+  const marker = self.gitDir ? await readMarker($, self.gitDir) : null
   const act = activeTask(list, taskStates(list, f))
   const verdict = act ? list.filter(r => r.link?.key === act.key && r.verdict).at(-1)?.verdict : undefined
   const running = list.filter(a => a.status === 'running')
   const costed = list.filter(a => a.costUsd > 0)
-  const key = marker?.role === 'child' ? (marker.epic ?? '') : ''
+  const key = marker?.role === 'child' ? (marker.epic ?? '') : '' // parseMarker bounds it to KEY_CAP
   const title = f?.epic ? cap(f.epic) : ''
   const total = f ? totalOf(f) : 0
   return {
     v: 1,
-    session_id: cap(sessionId || sessionTag),
+    session_id: cap(self.sessionId || self.tag),
     updated: await $.clock.now(),
     ...(key || title ? { epic: { key, title } } : {}),
     tasks: { done: Math.min(f?.done ?? 0, total), total },
-    ...(act ? { active: { key: cap(act.key), gate: act.gate, round: cap(roundLabel(act)), ...(verdict ? { verdict } : {}) } } : {}),
+    ...(act ? { active: { key: cap(act.key, KEY_CAP), gate: act.gate, round: cap(roundLabel(act), ROUND_CAP), ...(verdict ? { verdict } : {}) } } : {}),
     crew: running.slice(-MAX_AGENTS).map(a => ({ persona: cap(a.type), avatar: resolveAvatar(a.type, tierOfRun(a), currentRegistry()).costume })),
     agents: list.slice(-MAX_AGENTS).map(capRun),
     ctx_pct: Math.max(0, Math.min(100, Math.round(m.ctxPct || 0))),
     est_cost_usd: costed.reduce((s, a) => s + a.costUsd, 0),
-    rate_label: cap(totalLabel(costed.map(a => a.model), priced.rates, priced.label)),
+    rate_label: cap(totalLabel(costed.map(a => a.model), priced.rates, priced.label), LABEL_CAP),
     state: m.blocked ? 'waiting' : running.length > 0 || m.isBusy ? 'working' : 'idle',
     ...(m.blocked ? { blocked: cap(m.blocked) } : {}),
   }
@@ -197,8 +226,8 @@ export async function buildSnapshot($: EngineInterface): Promise<Snapshot> {
 // move fails, the file is written directly instead, which is NOT atomic: a reader that
 // catches it mid-write drops it for that one poll (its JSON check fails), and the next
 // write or heartbeat repairs it.
-async function putAtomic($: EngineInterface, path: string, text: string): Promise<void> {
-  const tmp = `${path}.tmp-${sessionTag}`
+async function putAtomic($: EngineInterface, w: Writer, path: string, text: string): Promise<void> {
+  const tmp = `${path}.tmp-${w.tag}`
   try {
     await $.fs.write(tmp, text)
     const moved = await $.process.run(['mv', '-f', tmp, path], { timeoutMs: 5000 })
@@ -213,38 +242,63 @@ async function putAtomic($: EngineInterface, path: string, text: string): Promis
   }
 }
 
-async function flush($: EngineInterface): Promise<void> {
-  const s = queued
-  queued = null
-  if (s && gitDir) await putAtomic($, `${gitDir}/${STATUS_FILE}`, JSON.stringify(s))
+// fleet.md's successor starts in the same worktree while its predecessor stays open (only
+// retitled), so both would write the one file and the master's row would flip between
+// them. Before each write the file is read: written by another session after this writer
+// started, it is a successor's, and this writer yields for good.
+async function isSucceeded($: EngineInterface, w: Writer, path: string): Promise<boolean> {
+  try {
+    const text = await $.fs.read(path)
+    const on = typeof text === 'string' ? (JSON.parse(text) as { session_id?: unknown; updated?: unknown }) : null
+    return !!on && typeof on.session_id === 'string' && on.session_id !== cap(w.sessionId || w.tag) && typeof on.updated === 'number' && on.updated > w.startedAt
+  } catch {
+    return false // no file yet, or one this writer cannot read: write it
+  }
 }
 
-/** Writes the snapshot: at once when 2 s have passed since the last write, else once the 2 s are up (the newest snapshot wins). */
-export async function writeSnapshot($: EngineInterface, s: Snapshot): Promise<void> {
-  if (!gitDir) return
-  queued = s
-  if (isPending) return
-  isPending = true
+async function flushTo($: EngineInterface, w: Writer): Promise<void> {
+  const s = w.queued
+  w.queued = null
+  if (!s || !w.gitDir || w.isYielded) return
+  const path = `${w.gitDir}/${STATUS_FILE}`
+  if (await isSucceeded($, w, path)) {
+    w.isYielded = true
+    return
+  }
+  await putAtomic($, w, path, JSON.stringify(s))
+}
+
+/** Writes `s` for writer `w`: at once when 2 s have passed since its last write, else once they are up (the newest snapshot wins). */
+export async function writeSnapshotTo($: EngineInterface, w: Writer, s: Snapshot): Promise<void> {
+  if (!w.gitDir || w.isYielded) return
+  w.queued = s
+  if (w.isPending) return
+  w.isPending = true
   const at = await $.clock.now()
-  const wait = lastWrite + THROTTLE_MS - at
+  const wait = w.lastWrite + THROTTLE_MS - at
   if (wait <= 0) {
-    lastWrite = at
-    isPending = false
-    await flush($)
+    w.lastWrite = at
+    w.isPending = false
+    await flushTo($, w)
     return
   }
   $.clock.after(wait, () => {
     void (async () => {
-      lastWrite = await $.clock.now()
-      isPending = false
-      await flush($)
+      w.lastWrite = await $.clock.now()
+      w.isPending = false
+      await flushTo($, w)
     })()
   })
 }
 
+/** This session's write: throttled, atomic, and never over a successor's file. */
+export async function writeSnapshot($: EngineInterface, s: Snapshot): Promise<void> {
+  await writeSnapshotTo($, self, s)
+}
+
 /** Something the file says may have changed: build the snapshot and write it, throttled. */
 export async function changed($: EngineInterface): Promise<void> {
-  if (!isWriter || !gitDir) return
+  if (!isWriting()) return
   try {
     await writeSnapshot($, await buildSnapshot($))
   } catch {
@@ -254,105 +308,17 @@ export async function changed($: EngineInterface): Promise<void> {
 
 /** At session start: a Marvin session finds its git-dir, writes its first snapshot and keeps a heartbeat. */
 export async function startWriter($: EngineInterface): Promise<void> {
-  gitDir = ''
-  isPending = false
-  queued = null
-  lastWrite = 0
+  Object.assign(self, newWriter())
   isWriter = await marvinSession($)
   if (!isWriter) return
+  let id = ''
   try {
-    sessionId = await $.session.id()
+    id = await $.session.id()
   } catch {
-    sessionId = ''
+    id = ''
   }
-  sessionTag = (sessionId.replace(/[^A-Za-z0-9_-]/g, '') || 'session').slice(0, 64)
-  gitDir = await gitDirOf($)
-  if (!gitDir) return
+  Object.assign(self, newWriter(await gitDirOf($), id, await $.clock.now()))
+  if (!self.gitDir) return
   await changed($)
   $.clock.every(HEARTBEAT_MS, () => void changed($))
-}
-
-// Never throws: it runs around the tool calls themselves, whose results it must not replace.
-async function setMain($: EngineInterface, patch: Partial<MainLoop>): Promise<void> {
-  try {
-    await update($, main, m => ({ ...m, ...patch }))
-    await changed($)
-  } catch {
-    // Bookkeeping only.
-  }
-}
-
-async function isPermissionBlocked($: EngineInterface): Promise<boolean> {
-  try {
-    return (await read($, main)).blockedBy === 'permission'
-  } catch {
-    return false
-  }
-}
-
-// The header of the question being put: AskUserQuestion's first header, else its first
-// line; plan approval for ExitPlanMode. Never the question's body or the plan.
-function blockedLine(tool: string, e: Record<string, unknown>): string {
-  if (tool === 'ExitPlanMode') return 'plan approval'
-  const q = Array.isArray(e.questions) ? (e.questions[0] as Record<string, unknown> | undefined) : undefined
-  const header = typeof q?.header === 'string' ? q.header.trim() : ''
-  const first = typeof q?.question === 'string' ? (q.question.trim().split(/\r?\n/)[0] ?? '').trim() : ''
-  return cap(header || first || 'question')
-}
-
-/** The writer's own hooks: registered first, so they are outermost and see the state the others left. */
-export function registerWriter(on: On): void {
-  on('tool.call', async ($, e, next) => {
-    const tool = String(e.tool)
-    if (e.agentId || !isWriter) {
-      const out = await next(e)
-      if (isWriter && WATCHED.has(tool)) void changed($)
-      return out
-    }
-    if (QUESTION_TOOLS.has(tool)) {
-      // Waiting for the person from before the dialog until it is answered.
-      await setMain($, { blocked: blockedLine(tool, e as unknown as Record<string, unknown>), blockedBy: 'question' })
-      try {
-        return await next(e)
-      } finally {
-        await setMain($, { blocked: null, blockedBy: null })
-      }
-    }
-    try {
-      return await next(e)
-    } finally {
-      // A permission prompt (tool.check below) lasts until the call it asked about resolves.
-      if (await isPermissionBlocked($)) await setMain($, { blocked: null, blockedBy: null })
-      else if (WATCHED.has(tool)) void changed($)
-    }
-  })
-
-  // A main-loop call whose check resolves `ask` is about to show a permission prompt. Only
-  // noted: the verdict is never changed, and what `next` gave is what is returned.
-  on('tool.check', async ($, e, next) => {
-    const out = await next(e)
-    try {
-      if (isWriter && !e.agentId && e.tool_use_id && out?.decision === 'ask' && !QUESTION_TOOLS.has(e.tool)) {
-        if (!(await read($, main)).blocked) await setMain($, { blocked: cap(`permission: ${e.tool}`), blockedBy: 'permission' })
-      }
-    } catch {
-      // Bookkeeping only.
-    }
-    return out
-  })
-}
-
-// The rest is called from register.tsx's own hooks (a module registers an event once
-// without a matcher), each after its own state update.
-
-/** A main-loop model request: its context fill, and that a turn is under way. */
-export async function noteMainStep($: EngineInterface, model: string, u: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number }): Promise<void> {
-  if (!isWriter) return
-  const used = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0)
-  await setMain($, { ctxPct: Math.min(100, (used / windowOf(model)) * 100), isBusy: true })
-}
-
-/** The main loop's turn ended. */
-export async function noteMainEnd($: EngineInterface): Promise<void> {
-  if (isWriter) await setMain($, { isBusy: false })
 }

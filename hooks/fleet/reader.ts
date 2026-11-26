@@ -5,7 +5,7 @@ import type { AgentRun, Fleet, FleetRow, Snapshot } from '../../types'
 import { MOD_COSTUMES } from '../avatar'
 import { GATES } from '../runpath'
 import { FLEET_DEFAULT, marvinSession, tr } from '../state'
-import { CAP, EPIC_KEY, MARKER, MAX_AGENTS, STATUS_FILE, ownGitDir, parseMarker, readMarker } from './writer'
+import { CAP, EPIC_KEY, KEY_CAP, LABEL_CAP, MARKER, MAX_AGENTS, ROUND_CAP, STATUS_FILE, UNSAFE, cap, ownGitDir, parseMarker, readMarker } from './writer'
 
 export type { FleetRow } from '../../types'
 
@@ -29,7 +29,8 @@ const MAX_NUM = 1e15
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
-const str = (v: unknown, max = CAP): v is string => typeof v === 'string' && v.length <= max
+// A control character or a lone surrogate would get the whole pane's drawing refused: the file is dropped.
+const str = (v: unknown, max = CAP): v is string => typeof v === 'string' && v.length <= max && !UNSAFE.test(v)
 const optStr = (v: unknown, max = CAP): boolean => v === undefined || str(v, max)
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_NUM
 const optNum = (v: unknown): boolean => v === undefined || num(v)
@@ -44,7 +45,7 @@ function checkRun(v: unknown): AgentRun | null {
   const okNum = [v.startedAt, v.contextTokens, v.contextMax, v.tokens, v.costUsd, v.steps, v.round].every(num) && [v.endedAt, v.stepDone, v.stepTotal].every(optNum)
   const okEnum = ['running', 'done', 'failed'].includes(v.status as string) && (v.gate === undefined || isGate(v.gate)) && (v.verdict === undefined || VERDICTS.includes(v.verdict as string))
   const l = v.link
-  const okLink = l === undefined || (isObj(l) && str(l.key) && str(l.persona) && optStr(l.rung) && optNum(l.attempt) && optStr(l.slice))
+  const okLink = l === undefined || (isObj(l) && str(l.key, KEY_CAP) && str(l.persona) && optStr(l.rung) && optNum(l.attempt) && optStr(l.slice))
   if (!(okStr && okNum && okEnum && okLink && optTrue(v.isRoundLocal) && optTrue(v.isUnlinked))) return null
   return v as unknown as AgentRun
 }
@@ -54,15 +55,15 @@ export function checkSnapshot(raw: unknown): Snapshot | null {
   const s = raw
   if (!isObj(s) || s.v !== 1 || !str(s.session_id) || !num(s.updated)) return null
   const e = s.epic
-  if (e !== undefined && !(isObj(e) && str(e.key, 40) && (e.key === '' || EPIC_KEY.test(e.key)) && str(e.title))) return null
+  if (e !== undefined && !(isObj(e) && str(e.key, KEY_CAP) && (e.key === '' || EPIC_KEY.test(e.key)) && str(e.title))) return null
   const t = s.tasks
   if (!(isObj(t) && num(t.done) && num(t.total) && t.done <= 100_000 && t.total <= 100_000)) return null
   const a = s.active
-  if (a !== undefined && !(isObj(a) && str(a.key, 40) && isGate(a.gate) && str(a.round, 16) && (a.verdict === undefined || VERDICTS.includes(a.verdict as string)))) return null
+  if (a !== undefined && !(isObj(a) && str(a.key, KEY_CAP) && isGate(a.gate) && str(a.round, ROUND_CAP) && (a.verdict === undefined || VERDICTS.includes(a.verdict as string)))) return null
   if (!Array.isArray(s.crew) || s.crew.length > MAX_AGENTS) return null
-  if (!s.crew.every(c => isObj(c) && str(c.persona, 64) && MOD_COSTUMES.includes(c.avatar as string))) return null
+  if (!s.crew.every(c => isObj(c) && str(c.persona) && MOD_COSTUMES.includes(c.avatar as string))) return null
   if (!Array.isArray(s.agents) || s.agents.length > MAX_AGENTS || !s.agents.every(r => checkRun(r) !== null)) return null
-  if (!(num(s.ctx_pct) && s.ctx_pct <= 100 && num(s.est_cost_usd) && str(s.rate_label, 60))) return null
+  if (!(num(s.ctx_pct) && s.ctx_pct <= 100 && num(s.est_cost_usd) && str(s.rate_label, LABEL_CAP))) return null
   if (!STATES.includes(s.state as never) || !optStr(s.blocked)) return null
   return s as unknown as Snapshot
 }
@@ -133,7 +134,7 @@ export async function readFleet($: EngineInterface, root: string): Promise<{ row
   const entries = await $.fs.list(base).catch(() => [])
   const now = await $.clock.now()
   const questions = await openQuestions($)
-  const drop = (name: string, why: string) => dropped.push(`${name.slice(0, 60)} (${why})`)
+  const drop = (name: string, why: string) => dropped.push(`${cap(name, LABEL_CAP)} (${why})`) // a folder name is drawn too: made safe
   for (const ent of entries) {
     if (ent.isLink) {
       drop(ent.name, 'symbolic link')

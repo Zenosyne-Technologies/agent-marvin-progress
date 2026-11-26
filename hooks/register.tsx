@@ -5,7 +5,8 @@ import type { AgentRun, Pricing, RunLink } from '../types'
 import { registerBand } from './band'
 import { registerFleetPane } from './fleet/pane'
 import { startReader } from './fleet/reader'
-import { changed, noteMainEnd, noteMainStep, registerWriter, startWriter } from './fleet/writer'
+import { noteMainEnd, noteMainStep, registerMainLoop } from './fleet/mainloop'
+import { changed, startWriter } from './fleet/writer'
 import { norm, windowOf } from './draw'
 import { mergeFlow } from './flow'
 import type { ProgressInput } from './flow'
@@ -71,8 +72,8 @@ const linkOf = (link: RunLink | null, gate: AgentRun['gate'], list: readonly Age
 }
 
 export const register: Register = (on, options) => {
-  // First, so the fleet writer's hooks are outermost: each sees the state the others left.
-  registerWriter(on)
+  // First, so the main-loop hooks are outermost: each sees the state the others left.
+  registerMainLoop(on)
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)

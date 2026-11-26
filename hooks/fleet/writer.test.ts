@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { parseMarker } from './writer'
-import { FakeFs, ROOT, WT, world } from './test-world'
+import { newWriter, parseMarker, writeSnapshotTo } from './writer'
+import { FakeFs, ROOT, WT, standIn, world } from './test-world'
 
 const PROGRESS = 'mcp__marvin-progress__progress'
 const STATUS = `${ROOT}/.git/marvin-progress.json`
@@ -22,13 +22,13 @@ test('fleet: throttle', async ($, on) => {
   expect(writesOf(fs)).toBe(1) // the session start's own snapshot
   // Five changes inside one second: no write until two seconds after the last one.
   for (let i = 0; i < 5; i++) {
-    await $.tool.call({ tool: PROGRESS, epic: 'Throttled', tasks: KEYS.map(key => ({ key, title: key, after: [] })), closed: KEYS.slice(0, i + 1) } as never)
+    await $.tool.call({ tool: PROGRESS, epic: 'Throttled\u0007', tasks: KEYS.map(key => ({ key, title: key, after: [] })), closed: KEYS.slice(0, i + 1) } as never)
     await clock.advance(200)
   }
   expect(writesOf(fs)).toBe(1)
   await clock.advance(1100)
   expect(writesOf(fs)).toBe(2)
-  // The one write carries the newest state.
+  // The one write carries the newest state, its strings made safe (the bell is stripped).
   expect(fs.status(`${ROOT}/.git`)).toMatchObject({ v: 1, tasks: { done: 5, total: 5 }, epic: { title: 'Throttled' } })
   await clock.advance(5000)
   expect(writesOf(fs)).toBe(2) // nothing changed since: no further write before the heartbeat
@@ -77,24 +77,88 @@ test('fleet: marker', () => {
   expect(parseMarker('role=admin\n')).toBeNull()
 })
 
-test('fleet: blocked by a permission prompt', async ($, on) => {
+// A permission ⚑ only when a person is shown the prompt: the check's `approver` is a person
+// and classic PermissionRequest fires for the dialog with no settings hook settling it.
+test('fleet: permission flag only for a person', async ($, on) => {
   const fs = new FakeFs()
+  let settle = false
   on('tool.check', ((_$: unknown, e: { tool: string }) => ({ decision: e.tool === 'Bash' ? 'ask' : 'allow' })) as never)
-  on('tool.call', { tool: 'Bash' }, async () => ({ result: 'ran' }))
+  on('classic.PermissionRequest', (() => (settle ? { decision: { behavior: 'allow' } } : {})) as never)
+  on('classic.PermissionDenied', (() => ({})) as never)
   const clock = world(on, fs)
   await start($)
   await clock.settle()
-  // A subagent's prompt is not the main session's: nothing blocks.
-  expect(await $.tool.check({ tool: 'Bash', input: { command: 'ls' }, tool_use_id: 't0', agentId: 'a9' } as never)).toMatchObject({ decision: 'ask' })
-  // A query (no tool_use_id) shows no prompt either.
-  await $.tool.check({ tool: 'Bash', input: { command: 'ls' } } as never)
+  const check = (id: string, extra: object) => $.tool.check({ tool: 'Bash', input: { command: 'ls' }, tool_use_id: id, ...extra } as never)
+  const dialog = () => $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'ls' } } as never)
+  const status = async () => {
+    await clock.advance(2100)
+    return fs.status(`${ROOT}/.git`)
+  }
+  // Nobody to ask (headless), a host's callback, a subagent's loop, a query: never ⚑.
+  for (const extra of [{}, { approver: 'host' }, { approver: 'person', agentId: 'a9' }]) {
+    expect(await check('t0', extra)).toMatchObject({ decision: 'ask' }) // the verdict passes through
+    await dialog()
+    expect((await status()).blocked).toBeUndefined()
+  }
+  await $.tool.check({ tool: 'Bash', input: { command: 'ls' }, approver: 'person' } as never)
+  await dialog()
+  expect((await status()).blocked).toBeUndefined()
+  // A person could be asked, but a settings hook settles the dialog: nobody waits.
+  settle = true
+  await check('t1', { approver: 'person' })
+  await dialog()
+  expect((await status()).blocked).toBeUndefined()
+  // A person is shown the dialog: ⚑ until it is answered.
+  settle = false
+  await check('t2', { approver: 'person' })
+  expect((await status()).blocked).toBeUndefined() // the mode may still settle it: not yet
+  await dialog()
+  expect(await status()).toMatchObject({ state: 'waiting', blocked: 'permission: Bash' })
+  await $.classic.PermissionDenied({ tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 't2', reason: 'no' } as never)
+  expect(await status()).toMatchObject({ state: 'idle' })
+})
+
+test('fleet: permission flag clears per call', async ($, on) => {
+  const fs = new FakeFs()
+  on('tool.check', (() => ({ decision: 'ask' })) as never)
+  on('classic.PermissionRequest', (() => ({})) as never)
+  on('tool.call', { tool: 'Write' }, async () => ({ result: 'written' }))
+  const clock = world(on, fs)
+  await start($)
+  await clock.settle()
+  const status = async () => {
+    await clock.advance(2100)
+    return fs.status(`${ROOT}/.git`)
+  }
+  for (const [id, tool] of [['t1', 'Bash'], ['t2', 'Write']] as const) {
+    await $.tool.check({ tool, input: {}, tool_use_id: id, approver: 'person' } as never)
+    await $.classic.PermissionRequest({ tool_name: tool, tool_input: {} } as never)
+  }
+  expect((await status()).blocked).toBe('permission: Bash')
+  // The other call finishing does not clear Bash's prompt.
+  await $.tool.call({ tool: 'Write', tool_use_id: 't2' } as never)
+  expect((await status()).blocked).toBe('permission: Bash')
+  // Bash runs (its run-in-background pill draws under it): answered, long before it ends.
+  const pill = await $.ui.mount({ plugin: 'marvin-progress', surface: 'terminal', component: 'ToolProgress', props: { tool_use_id: 't1', kind: 'background_hint', hint: '(ctrl+b to run in background)' } } as never)
+  expect(await pill.drawn()).toEqual({ type: 'engine', ref: 0 }) // drawn as it was
+  await pill.unmount()
+  expect(await status()).toMatchObject({ state: 'idle' })
+})
+
+// fleet.md's successor in the same worktree: this session (the predecessor, still open)
+// yields for good once another session has written its git-dir's file after it started.
+test('fleet: a predecessor session yields', async ($, on) => {
+  const fs = new FakeFs()
+  const clock = world(on, fs)
+  await start($)
+  await clock.settle()
+  expect(writesOf(fs)).toBe(1)
+  await clock.advance(10_000)
+  const successor = newWriter(`${ROOT}/.git`, 'sess-2', clock.now())
+  await writeSnapshotTo(standIn(fs, clock.now()), successor, { ...fs.status(`${ROOT}/.git`), session_id: 'sess-2', updated: clock.now() })
+  for (let i = 0; i < 3; i++) await clock.advance(60_000) // three heartbeats
+  await $.tool.call({ tool: PROGRESS, epic: 'Still here' } as never)
   await clock.advance(2100)
-  expect(fs.status(`${ROOT}/.git`).blocked).toBeUndefined()
-  // The main loop's real call resolving `ask`: blocked until the call resolves; the verdict passes through.
-  expect(await $.tool.check({ tool: 'Bash', input: { command: 'ls' }, tool_use_id: 't1' } as never)).toMatchObject({ decision: 'ask' })
-  await clock.advance(2100)
-  expect(fs.status(`${ROOT}/.git`)).toMatchObject({ state: 'waiting', blocked: 'permission: Bash' })
-  await $.tool.call({ tool: 'Bash', command: 'ls', tool_use_id: 't1' } as never)
-  await clock.advance(2100)
-  expect(fs.status(`${ROOT}/.git`)).toMatchObject({ state: 'idle' })
+  expect(fs.status(`${ROOT}/.git`).session_id).toBe('sess-2')
+  expect(writesOf(fs)).toBe(1)
 })

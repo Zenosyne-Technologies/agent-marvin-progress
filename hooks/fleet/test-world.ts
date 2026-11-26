@@ -143,14 +143,25 @@ export function world(on: On, fs: FakeFs, opts: Opts = {}) {
   return clock
 }
 
-/** A stand-in `$` for the reader's functions: `fs`, `clock` and `state` over the world. */
-export const standIn = (fs: FakeFs, now = NOW, questions?: unknown) =>
+/** A stand-in `$` for the fleet's functions called directly: `fs`, `process` (mv), `clock` and `state` over the world. */
+export const standIn = (fs: FakeFs, now: number | (() => number) = NOW, questions?: unknown) =>
   ({
     fs: {
       stat: async (p: string, o?: { resolve: boolean }) => fs.stat(p, !!o?.resolve),
       list: async (p: string) => fs.list(p),
       read: async (p: string) => fs.read(p),
+      write: async (p: string, t: string) => fs.write(p, t),
     },
-    clock: { now: async () => now },
+    process: {
+      run: async (argv: readonly string[]) => {
+        const [cmd, , from, to] = argv
+        if (cmd !== 'mv' || !from || !to) return { exitCode: 14, stdout: '', stderr: '' }
+        fs.moves.push([from, to])
+        fs.files.set(to, fs.read(from))
+        fs.files.delete(from)
+        return { exitCode: 0, stdout: '', stderr: '' }
+      },
+    },
+    clock: { now: async () => (typeof now === 'function' ? now() : now), after: (_ms: number, fn: () => void) => (fn(), { cancel: () => undefined }) },
     state: { get: async () => (questions === undefined ? { version: 0 } : { value: questions, version: 1 }) },
   }) as never
