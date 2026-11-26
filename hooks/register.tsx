@@ -1,8 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
+import type { MarvinPersonas } from 'marvin'
 
 import type { AgentRun, Flow, Panel, Phase, PlannedTask, Pricing } from '../types'
 import { BUILTIN_LABEL, costOf, loadRates, totalLabel } from './pricing'
+import { TIERS, plannedModel, readRegistry, tierOf } from './registry'
 
 const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'marvin-progress', key: 'agents' } as const, [])
@@ -24,7 +26,6 @@ const STEP_BRIEF = `
 Progress reporting: before any other work, call \`${STEP_TOOL}\` with \`total\` (your plan in 3-8 steps) and \`done: 0\`; call it again with \`done\` and a few-word \`note\` as each step finishes. It only draws a progress bar.`
 const PANE = 'marvin-agents'
 const PHASES: readonly Phase[] = ['plan', 'design', 'delegate', 'review', 'close']
-const TIERS: readonly string[] = ['fable', 'heavy', 'careful', 'medium', 'light']
 // The tools' schemas are advice to the model, not a check: what a call may ask
 // the band and the panel to draw is bounded here.
 const MAX_TASKS = 200
@@ -77,7 +78,7 @@ const STRINGS = {
     review: 'Review',
     busy: 'running',
     ctx: 'ctx',
-    tier: { light: 'light', medium: 'medium', careful: 'careful', heavy: 'heavy', fable: 'fable', other: 'other' },
+    tier: { orchestrator: 'orchestrator', heavy: 'heavy', small: 'small', micro: 'micro', ladder: 'ladder', frontier: 'frontier', other: 'other' },
     effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
   },
   ru: {
@@ -108,7 +109,7 @@ const STRINGS = {
     review: 'Ревью',
     busy: 'в работе',
     ctx: 'ctx',
-    tier: { light: 'light', medium: 'medium', careful: 'careful', heavy: 'heavy', fable: 'fable', other: 'other' },
+    tier: { orchestrator: 'оркестратор', heavy: 'тяжёлый', small: 'малый', micro: 'микро', ladder: 'лестница', frontier: 'фронтир', other: 'другой' },
     effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
   },
   he: {
@@ -139,7 +140,7 @@ const STRINGS = {
     review: 'בדיקה',
     busy: 'בעבודה',
     ctx: 'הקשר',
-    tier: { light: 'קל', medium: 'בינוני', careful: 'זהיר', heavy: 'כבד', fable: 'פייבל', other: 'אחר' },
+    tier: { orchestrator: 'מתזמר', heavy: 'כבד', small: 'קטן', micro: 'זעיר', ladder: 'סולם', frontier: 'חזית', other: 'אחר' },
     effort: { low: 'נמוך', medium: 'בינוני', high: 'גבוה', xhigh: 'גבוה מאוד', max: 'מקסימלי' },
   },
 } as const
@@ -184,10 +185,10 @@ const blank = (): Flow => ({
 const isNewFlow = (prev: Flow | null, input: ProgressInput): boolean =>
   !prev || prev.isFinished || (input.title !== undefined && clip(input.title.trim(), MAX_TITLE) !== prev.title)
 
-// Only a known tier is kept: the name is later a key into the tier tables.
+// Only a known tier or a persona name (`marvin:developer`) is kept; `tierOfPlanned` resolves either.
 const tierName = (v: string): string => {
-  const t = v.replace(/^savvy-/, '').trim().toLowerCase()
-  return TIERS.includes(t) ? t : ''
+  const t = v.trim().toLowerCase()
+  return (TIERS as readonly string[]).includes(t) || /^marvin:[a-z0-9-]{1,60}$/.test(t) ? t : ''
 }
 
 const cleanTasks = (tasks: ProgressInput['tasks']): PlannedTask[] | undefined =>
@@ -357,31 +358,33 @@ const barText = (f: Flow, width: number): string => {
 // ---------------------------------------------------------------------------
 // Agents panel: every subagent of the session, plus the tasks the flow planned.
 
+// INTERIM until the avatars task: new tiers drawn with the old colours and costumes.
 const TIER_COLOR: Record<string, string> = {
-  fable: '#7F77DD',
+  orchestrator: '#7F77DD',
   heavy: '#D85A30',
-  careful: '#BA7517',
-  medium: '#378ADD',
-  light: '#1D9E75',
+  small: '#378ADD',
+  micro: '#1D9E75',
+  ladder: '#BA7517',
+  frontier: '#7F77DD',
   other: '#888780',
 }
+const TIER_COSTUME: Record<string, string> = { orchestrator: 'fable', heavy: 'heavy', small: 'medium', micro: 'light', ladder: 'careful', frontier: 'fable', other: 'other' }
 
-// What each savvy tier runs on, for planned tasks that have no run yet.
 const colorOf = (tier: string): string => TIER_COLOR[tier] ?? '#888780'
 
-const TIER_MODEL: Record<string, [model: string, effort: string]> = {
-  fable: ['Fable', 'high'],
-  heavy: ['Opus', 'xhigh'],
-  careful: ['Opus', 'high'],
-  medium: ['Opus', 'medium'],
-  light: ['Opus', 'low'],
+// marvin's published persona registry, read again whenever a run starts or the flow is
+// reported: marvin's module publishes below this one in the hook chain, after our
+// session.start. Module scope, like `lang`: refreshed on every (re)load.
+let registry: MarvinPersonas | null = null
+const refreshRegistry = async ($: EngineInterface): Promise<void> => {
+  registry = await readRegistry($)
 }
 
-// "Opus · xhigh", with the effort word in the panel's language; '' for an unknown tier.
-const tierModel = (tier: string): string => {
-  const m = TIER_MODEL[tier]
-  return m ? `${m[0]} · ${effortWord(m[1])}` : ''
-}
+const tierOfRun = (a: AgentRun): string => tierOf(a.type, a.model, registry)
+
+// A planned task's `tier` is a tier word or a persona name: its tier, and what the registry plans it on.
+const plannedTier = (raw: string): string => (!raw ? 'other' : (TIERS as readonly string[]).includes(raw) ? raw : tierOf(raw, '', registry))
+const plannedModelOf = (raw: string): string => plannedModel(raw, registry)
 
 // "Opus 5.5 · low" for a run, or just the model when no effort was seen.
 const runModel = (a: AgentRun): string => (a.effort ? `${modelName(a.model)} · ${effortWord(a.effort)}` : modelName(a.model))
@@ -393,13 +396,6 @@ const runModel = (a: AgentRun): string => (a.effort ? `${modelName(a.model)} · 
 
 // Haiku 4.5 and the Claude 3 models have a 200K window; the rest, Haiku 5.5 included, 1M.
 const windowOf = (model: string): number => (/haiku-4|claude-3/i.test(model) ? 200_000 : 1_000_000)
-
-// `savvy-careful`, or `savvy-flow:savvy-careful` when the agents ship in a plugin.
-const tierOf = (type: string): string => {
-  const bare = type.replace(/^[^:]*:/, '')
-  const t = bare.replace(/^savvy-/, '').toLowerCase()
-  return Object.hasOwn(TIER_COLOR, t) && bare.startsWith('savvy-') ? t : 'other'
-}
 
 const modelName = (id: string): string => {
   const m = /(fable|mythos|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2})(?!\d))?/i.exec(id)
@@ -566,7 +562,7 @@ const COSTUMES: Record<string, (f: Fill, t: string) => void> = {
   other: f => crabBody(f),
 }
 
-const costumeOf = (type: string): string => (type === 'Explore' ? 'explore' : tierOf(type))
+const costumeOf = (a: AgentRun): string => (a.type === 'Explore' ? 'explore' : TIER_COSTUME[tierOfRun(a)] ?? 'other')
 
 const CRAB_SCALE = 1.1
 
@@ -651,7 +647,7 @@ const ctxOf = (a: AgentRun): number => (a.contextMax ? Math.min(100, Math.round(
 
 const agentSvg = (W: number, a: AgentRun, at: number): string => {
   const s = tr()
-  const tier = tierOf(a.type)
+  const tier = tierOfRun(a)
   const color = colorOf(tier)
   const ctx = ctxOf(a)
   const textW = W - 42 - 22
@@ -668,7 +664,7 @@ const agentSvg = (W: number, a: AgentRun, at: number): string => {
   return svg(
     W,
     66,
-    `${rowCrab(W, 0, 14, costumeOf(a.type), false, a.status === 'running')}
+    `${rowCrab(W, 0, 14, costumeOf(a), false, a.status === 'running')}
 <text class="t" ${startText(W, 42, 18)} font-family="${FONT}" font-size="13" font-weight="600">${xml(fitText(a.description || a.type, 13, textW))}</text>
 <text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tier === 'other' ? a.type : tierWord(tier))}</tspan><tspan class="s">  ${xml(meta.join('  ·  '))}</tspan></text>
 ${steps && stepsW > 30 ? `<text class="t" ${startText(W, 42, 49)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${xml(fitText(steps, 11, stepsW))}</text>` : ''}
@@ -680,15 +676,15 @@ ${statusMark(mx(W, W - 8), 16, a.status, color)}
 }
 
 const plannedSvg = (W: number, p: Planned): string => {
-  const tier = p.tier in TIER_COLOR ? p.tier : 'other'
+  const tier = plannedTier(p.tier)
   const color = colorOf(tier)
   const textW = W - 42 - 22
-  const meta = [tierModel(tier)]
+  const meta = [plannedModelOf(p.tier)]
   if (p.after.length) meta.push(`${tr().after} ${p.after.join(', ')}`)
   return svg(
     W,
     46,
-    `${rowCrab(W, 0, 6, tier, true)}
+    `${rowCrab(W, 0, 6, TIER_COSTUME[tier] ?? 'other', true)}
 <text class="s" ${startText(W, 42, 18)} font-family="${FONT}" font-size="13" font-weight="600">${xml(fitText(`${p.n}. ${p.title}`, 13, textW))}</text>
 <text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tierWord(tier))}</tspan><tspan class="m">  ${xml(meta.filter(Boolean).join('  ·  '))}</tspan></text>
 ${statusMark(mx(W, W - 8), 16, 'planned', color)}
@@ -698,9 +694,9 @@ ${statusMark(mx(W, W - 8), 16, 'planned', color)}
 
 const compactSvg = (W: number, list: AgentRun[], planned: Planned[], t: ReturnType<typeof totals>): string => {
   const icons = [
-    ...list.filter(a => a.status === 'running').map(a => ({ k: costumeOf(a.type), c: colorOf(tierOf(a.type)), s: 'running', dim: false })),
-    ...list.filter(a => a.status !== 'running').map(a => ({ k: costumeOf(a.type), c: colorOf(tierOf(a.type)), s: a.status, dim: false })),
-    ...planned.map(p => ({ k: p.tier in TIER_COLOR ? p.tier : 'other', c: colorOf(p.tier), s: 'planned', dim: true })),
+    ...list.filter(a => a.status === 'running').map(a => ({ k: costumeOf(a), c: colorOf(tierOfRun(a)), s: 'running', dim: false })),
+    ...list.filter(a => a.status !== 'running').map(a => ({ k: costumeOf(a), c: colorOf(tierOfRun(a)), s: a.status, dim: false })),
+    ...planned.map(p => ({ k: TIER_COSTUME[plannedTier(p.tier)] ?? 'other', c: colorOf(plannedTier(p.tier)), s: 'planned', dim: true })),
   ]
   const fit = Math.max(1, Math.floor((W - 150) / 36))
   const shown = icons.slice(0, fit)
@@ -775,6 +771,7 @@ export const register: Register = (on, options) => {
     lang = await detectLang($, options.language)
     // Rates are read later, never awaited here: a busy database must not hold the session start.
     void warmRates($, true)
+    await refreshRegistry($)
     await $.tool.register({
       name: 'progress',
       description:
@@ -866,6 +863,7 @@ export const register: Register = (on, options) => {
     // and changes nothing, or any subagent could rename, finish or reset the flow.
     if (e.agentId) return { result: 'ignored: only the main session reports the flow' }
     const input = e as unknown as ProgressInput
+    await refreshRegistry($)
     const prev = await read($, flow)
     if (isNewFlow(prev, input) && input.title !== undefined) {
       // A new flow starts with a clean list; agents still running stay.
@@ -915,6 +913,7 @@ export const register: Register = (on, options) => {
     const started = await next(isUnbriefed ? { ...e, prompt: e.prompt + STEP_BRIEF } : e)
     if (started.deny !== undefined) return started
 
+    await refreshRegistry($)
     const at = await $.clock.now()
     await update($, agents, list => {
       const round = 1 + list.filter(a => norm(a.description) === norm(e.description) && e.description).length
@@ -1109,7 +1108,7 @@ export const register: Register = (on, options) => {
     const cols = Math.max(24, e.props.bodyColumns || 40)
     const barW = Math.max(6, Math.min(20, cols - 34))
     const row = (a: AgentRun) => {
-      const tier = tierOf(a.type)
+      const tier = tierOfRun(a)
       const color = colorOf(tier)
       const ctx = ctxOf(a)
       const progress = progressOf(a)
@@ -1155,7 +1154,7 @@ export const register: Register = (on, options) => {
         {p.isCompact ? (
           <Text wrap="truncate-end">
             {[...running, ...finished].map(a => (
-              <Text key={a.id} color={colorOf(tierOf(a.type))}>
+              <Text key={a.id} color={colorOf(tierOfRun(a))}>
                 {STATUS_GLYPH[a.status]}{' '}
               </Text>
             ))}
@@ -1174,7 +1173,7 @@ export const register: Register = (on, options) => {
             {!p.isDoneCollapsed && finished.map(row)}
             {planned.length > 0 && <Text dimColor>{s.planned} · {planned.length}</Text>}
             {planned.map(pl => {
-              const tier = pl.tier in TIER_COLOR ? pl.tier : 'other'
+              const tier = plannedTier(pl.tier)
               return (
                 <Box key={`plan-${pl.n}`} flexDirection="column" marginBottom={1}>
                   <Text dimColor wrap="truncate-end">
@@ -1182,7 +1181,7 @@ export const register: Register = (on, options) => {
                   </Text>
                   <Text dimColor wrap="truncate-end">
                     {'  '}
-                    {tierWord(tier)} · {tierModel(tier)}
+                    {tierWord(tier)} · {plannedModelOf(pl.tier)}
                     {pl.after.length ? ` · ${s.after} ${pl.after.join(', ')}` : ''}
                   </Text>
                 </Box>
