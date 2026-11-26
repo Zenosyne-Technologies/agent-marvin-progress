@@ -2,9 +2,12 @@ import { atom, read, update } from 'claude-code'
 import type { On } from 'claude-code'
 
 import type { AgentRun, Flow } from '../types'
-import { BAR_H, CELL, CRAB_BOX, CRAB_CSS, CRAB_W, FONT, H, cells, crab, fitText, noise, textWidth, xml } from './draw'
+import { resolveAvatar } from './avatar'
+import type { Avatar } from './avatar'
+import { CRAB_CSS, glyphOf } from './costumes'
+import { BAR_H, CELL, CRAB_BOX, CRAB_W, FONT, H, cells, crab, fitText, noise, textWidth, xml } from './draw'
 import { activeTask, flowLabel, ratio, taskLabel, taskStates, totalOf } from './flow'
-import { PANEL_DEFAULT, isRtl, togglePane, tr } from './state'
+import { PANEL_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, togglePane, tr } from './state'
 
 // The band above the prompt, shared with marvin's open-questions sidebar
 // (progress-panel.md, "Shared band"): ONE row, this mod's segment first, then
@@ -37,6 +40,8 @@ export type BandModel = {
   active: string
   crew: number
   isWorking: boolean
+  /** The crab the row draws: the newest running run's, else the main session's conductor. */
+  avatar: Avatar
 }
 
 type Fit = { title: string; label: string }
@@ -144,7 +149,7 @@ ${f.label ? `<rect x="${pillX}" width="${pillW}" height="${BAR_H}" rx="${BAR_H /
 ${title ? `<text class="t" ${titleAt} y="${H / 2 + 4.5}" font-family="${FONT}" font-size="13" font-weight="500">${xml(title)}</text>` : ''}
 ${bar}
 ${active ? `<text class="m" ${activeAt} y="${H / 2 + 4.5}" font-family="${FONT}" font-size="12.5" font-variant-numeric="tabular-nums">${xml(active)}</text>` : ''}
-${CRAB_CSS}${crab(rx(W - CRAB_W + 1, CRAB_BOX * 0.8), 0, 'other', false, m.isWorking, 0.8, rtl)}
+${CRAB_CSS}${crab(rx(W - CRAB_W + 1, CRAB_BOX * 0.8), 0, m.avatar, false, m.isWorking, 0.8, rtl)}
 </svg>`
 }
 
@@ -161,6 +166,12 @@ const barText = (r: number, width: number): string => {
 }
 
 // ---------------------------------------------------------------------------
+
+// The newest running run's own crab; with nothing running, the main session's (the orchestrator's conductor).
+const bandAvatar = (list: readonly AgentRun[]): Avatar => {
+  const run = list.filter(a => a.status === 'running').at(-1)
+  return run ? resolveAvatar(run.type, tierOfRun(run), currentRegistry()) : resolveAvatar('', 'orchestrator', currentRegistry())
+}
 
 /** The row's content, or null when this mod has nothing to show. */
 export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: boolean, pending: number): BandModel | null {
@@ -183,12 +194,15 @@ export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: b
     active: activeText,
     crew: list.length + planned,
     isWorking: list.some(a => a.status === 'running'),
+    avatar: bandAvatar(list),
   }
 }
 
 export function registerBand(on: On): void {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey || (await read($, panel)).isBandDismissed) return next(e)
+    // Read while drawing, so a new publish of marvin's registry draws the row again.
+    await refreshRegistry($)
     const f = await read($, flow)
     const list = await read($, agents)
     const isMarvin = (await read($, session)).isMarvin === true
@@ -234,7 +248,7 @@ export function registerBand(on: On): void {
     return (
       <Box flexDirection="row">
         <Box key="marvin-segment" flexDirection="row" gap={1} flexShrink={1}>
-          <Text color={color}>●</Text>
+          <Text color={m.avatar.color}>{glyphOf(m.avatar.costume)}</Text>
           {fit.title ? <Text wrap="truncate-end">{fit.title}</Text> : null}
           {m.hasBar ? <Text color={color}>{barText(m.ratio, barW)}</Text> : null}
           {fit.label ? <Text bold>{fit.label}</Text> : null}

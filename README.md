@@ -3,7 +3,7 @@
 A Claude Code mod: a live progress band above the prompt and a panel of subagents, for [Marvin](https://github.com/Zenosyne-Technologies/agent-operating-kit) (the Agentic Operating System). An optional companion of the `marvin` plugin: it declares `dependencies: ["marvin"]`, so without `marvin` installed it does not load at all (Claude Code reports the dependency unsatisfied). The kit's side of the seam is `.marvin/agents/progress-panel.md`.
 
 - **Progress band**: one row above the prompt, `Milestone · Epic  ▕██████░░░░▏ 3/7 · AOS-312 › validate-security r2  ×4`. The `×N` button counts the crew (runs plus planned tasks) and opens the agents panel; `✕` hides the band until the next report or dispatch. Before any `progress` call it shows only the active key and gate. It shares the line with marvin's open-questions segment (`❓ N`): this mod draws its segment first and whatever sits beneath it in the hook chain after it, Claude Code's own placeholder dropped. The questions segment is never cut: when the line is narrow this segment drops the epic title, then the milestone, then the bar's label.
-- **Agents panel** (`/marvin-agents` toggles it; `/marvin-agents open` opens it or brings it forward without toggling): sections *Running*, *Planned* and *Done* (collapsible). Runs group under their issue key with a gate strip, `build ✓ › completion ✓ › security ● › document ○` (`visual`, advisory, appears when a visual validator ran). A row shows the persona, its tier colour and crab, model and effort, rung and round, the worker's step bar (or its context fill in grey), tokens, estimated cost and time; the header keeps the totals. `prefers-reduced-motion` stops the animations.
+- **Agents panel** (`/marvin-agents` toggles it; `/marvin-agents open` opens it or brings it forward without toggling): sections *Running*, *Planned* and *Done* (collapsible). Runs group under their issue key with a gate strip, `build ✓ › completion ✓ › security ● › document ○` (`visual`, advisory, appears when a visual validator ran). A row shows the persona, its tier colour and its crab (see *Avatars*), model and effort, rung and round, the worker's step bar (or its context fill in grey), tokens, estimated cost and time; the header keeps the totals. `prefers-reduced-motion` stops the animations.
 - **Fleet view** (`/marvin-fleet`): a stub for now; it says the view is not built yet.
 
 Slash commands cannot be namespaced by a mod, hence the `marvin-` prefix.
@@ -19,6 +19,14 @@ The orchestrator reports the plan; the runs show where each task stands.
 - A `marvin:*` brief with no parseable run path shows as **unlinked** under its tier and changes no task.
 
 **Marvin sessions.** A session is a Marvin session when the repo root's `.marvin/agents/briefing.md` names the per-session run folder (`.marvin/runs/<session>/`), the same gate marvin's run-state hooks apply. Anywhere else the mod is a generic subagent panel: no gates, and no band until something calls `progress`.
+
+## Avatars
+
+Each `marvin:*` persona declares its own crab in its frontmatter in marvin: `avatar` (costume), `avatar_color` (the costume's accent, `#RRGGBB`; the body keeps the clay), `avatar_motion` and an optional `avatar_sprite` (custom pixel art). marvin's module publishes them in `marvin.personas`; this mod draws them, so a new persona or a new look is a change in marvin, not here. Each field falls back on its own: the declared value, else the persona's tier default, else the generic crab (plain clay body, grey accent, walking only). An unknown costume or motion, a colour that is not `#RRGGBB`, or a sprite past 30 wide or 28 tall or with a palette value that is not `#RRGGBB` falls back for that field alone; the mod checks the published values again before drawing them.
+
+- **Tier defaults**: orchestrator (the main session) a conductor with a baton, heavy an engineer, small a builder, micro a racer, ladder a climber, frontier an astronaut. Subagents that are not Marvin's draw the generic crab; `Explore` keeps upstream's pirate.
+- **Vocabulary**: costumes `engineer builder racer detective inspector guard painter scribe ponytail courier climber astronaut conductor generic`, motions `walk turn tap run sweep tick bob scribble swish climb float`. The mod keeps its own copy, narrowed by the lists marvin publishes; a slug it has no art for falls back. A persona file picks from these lists and can never add CSS or SVG.
+- **Where**: every panel row draws its run's crab (the terminal a one-cell glyph in the accent colour); the band draws the newest running worker's crab, or the conductor. Only a running crab moves, and `prefers-reduced-motion` stops every motion. A new publish of `marvin.personas` redraws both.
 
 ## Tools it adds
 

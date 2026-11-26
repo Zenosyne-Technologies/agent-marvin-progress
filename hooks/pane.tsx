@@ -6,9 +6,6 @@ import {
   FONT,
   LINE_H,
   STATUS_GLYPH,
-  TIER_COSTUME,
-  colorOf,
-  costumeOf,
   ctxBar,
   ctxOf,
   elapsed,
@@ -31,10 +28,13 @@ import {
   textWidth,
   xml,
 } from './draw'
+import { GENERIC, resolveAvatar, tierColor } from './avatar'
+import type { Avatar } from './avatar'
+import { glyphOf } from './costumes'
 import { flowTitle, gateStrip } from './flow'
 import { totalLabel } from './pricing'
 import { plannedModel, tierOf } from './registry'
-import { PANEL_DEFAULT, PRICING_DEFAULT, currentRegistry, isRtl, tierOfRun, tierWord, tr } from './state'
+import { PANEL_DEFAULT, PRICING_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, tierWord, tr } from './state'
 
 // The agents pane: Running, Planned and Done (collapsible). Marvin runs group under their
 // issue key with the key's gate strip; a `marvin:*` run with no own run path groups as
@@ -78,6 +78,10 @@ const plannedOf = (f: Flow | null, list: readonly AgentRun[]): PlannedTask[] => 
 }
 
 const plannedTier = (t: PlannedTask): string => (t.persona ? tierOf(t.persona, '', currentRegistry()) : 'other')
+
+// Each crab is its persona's own declaration (avatar.ts); a planned task with no persona is the generic crab.
+const avatarOfRun = (a: AgentRun): Avatar => resolveAvatar(a.type, tierOfRun(a), currentRegistry())
+const plannedAvatar = (t: PlannedTask): Avatar => (t.persona ? resolveAvatar(t.persona, plannedTier(t), currentRegistry()) : GENERIC)
 
 const totals = (list: readonly AgentRun[], at: number) => {
   const cost = list.reduce((s, a) => s + a.costUsd, 0)
@@ -127,7 +131,7 @@ ${tile(0, fitText(`${s.cost} · ${label}`, 11, tw - 18), '≈' + fmtCost(t.cost)
 const agentSvg = (W: number, a: AgentRun, at: number): string => {
   const s = tr()
   const tier = tierOfRun(a)
-  const color = colorOf(tier)
+  const color = tierColor(tier)
   const ctx = ctxOf(a)
   const textW = W - 42 - 22
   const progress = progressOf(a)
@@ -141,7 +145,7 @@ const agentSvg = (W: number, a: AgentRun, at: number): string => {
   return svg(
     W,
     66,
-    `${rowCrab(W, 0, 14, costumeOf(a), false, a.status === 'running')}
+    `${rowCrab(W, 0, 14, avatarOfRun(a), false, a.status === 'running')}
 <text class="t" ${startText(W, 42, 18)} font-family="${FONT}" font-size="13" font-weight="600">${xml(fitText(name, 13, textW))}${sub ? `<tspan class="s" font-weight="400">  ${xml(fitText(sub, 12, Math.max(0, textW - textWidth(name, 13) - 12)))}</tspan>` : ''}</text>
 <text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tier === 'other' ? a.type : tierWord(tier))}</tspan><tspan class="s">  ${xml(metaOf(a).join('  ·  '))}</tspan></text>
 ${steps && stepsW > 30 ? `<text class="t" ${startText(W, 42, 49)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${xml(fitText(steps, 11, stepsW))}</text>` : ''}
@@ -164,12 +168,12 @@ const plannedMeta = (t: PlannedTask): string[] => {
 
 const plannedSvg = (W: number, t: PlannedTask): string => {
   const tier = plannedTier(t)
-  const color = colorOf(tier)
+  const color = tierColor(tier)
   const textW = W - 42 - 22
   return svg(
     W,
     46,
-    `${rowCrab(W, 0, 6, TIER_COSTUME[tier] ?? 'other', true)}
+    `${rowCrab(W, 0, 6, plannedAvatar(t), true)}
 <text class="s" ${startText(W, 42, 18)} font-family="${FONT}" font-size="13" font-weight="600">${xml(fitText(`${t.key} · ${t.title}`, 13, textW))}</text>
 <text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tierWord(tier))}</tspan><tspan class="m">  ${xml(plannedMeta(t).join('  ·  '))}</tspan></text>
 ${statusMark(mx(W, W - 8), 16, 'planned', color)}
@@ -179,9 +183,9 @@ ${statusMark(mx(W, W - 8), 16, 'planned', color)}
 
 const compactSvg = (W: number, list: readonly AgentRun[], planned: readonly PlannedTask[], t: ReturnType<typeof totals>): string => {
   const icons = [
-    ...list.filter(a => a.status === 'running').map(a => ({ k: costumeOf(a), c: colorOf(tierOfRun(a)), s: 'running', dim: false })),
-    ...list.filter(a => a.status !== 'running').map(a => ({ k: costumeOf(a), c: colorOf(tierOfRun(a)), s: a.status, dim: false })),
-    ...planned.map(p => ({ k: TIER_COSTUME[plannedTier(p)] ?? 'other', c: colorOf(plannedTier(p)), s: 'planned', dim: true })),
+    ...list.filter(a => a.status === 'running').map(a => ({ k: avatarOfRun(a), c: tierColor(tierOfRun(a)), s: 'running', dim: false })),
+    ...list.filter(a => a.status !== 'running').map(a => ({ k: avatarOfRun(a), c: tierColor(tierOfRun(a)), s: a.status, dim: false })),
+    ...planned.map(p => ({ k: plannedAvatar(p), c: tierColor(plannedTier(p)), s: 'planned', dim: true })),
   ]
   const fit = Math.max(1, Math.floor((W - 150) / 36))
   const shown = icons.slice(0, fit)
@@ -201,6 +205,8 @@ const compactSvg = (W: number, list: readonly AgentRun[], planned: readonly Plan
 export function registerPane(on: On): void {
   on('ui.render', { component: 'Pane', requestId: 'marvin-agents' }, async ($, e) => {
     const s = tr()
+    // Read while drawing, so a new publish of marvin's registry draws the pane again.
+    await refreshRegistry($)
     const ui = $.ui.resolve(e)
     const { Box, Text, Button } = ui
     const list = await read($, agents)
@@ -295,7 +301,8 @@ export function registerPane(on: On): void {
     const barW = Math.max(6, Math.min(20, cols - 34))
     const row = (a: AgentRun) => {
       const tier = tierOfRun(a)
-      const color = colorOf(tier)
+      const color = tierColor(tier)
+      const av = avatarOfRun(a)
       const ctx = ctxOf(a)
       const progress = progressOf(a)
       const steps = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' ' + a.stepNote : ''} · ` : ''
@@ -303,7 +310,7 @@ export function registerPane(on: On): void {
       return (
         <Box key={a.id} flexDirection="column" marginBottom={1}>
           <Box flexDirection="row" gap={1}>
-            <Text color={color}>▣</Text>
+            <Text color={av.color}>{glyphOf(av.costume)}</Text>
             <Text bold wrap="truncate-end">
               {nameOf(a)}
             </Text>
@@ -345,7 +352,7 @@ export function registerPane(on: On): void {
         {p.isCompact ? (
           <Text wrap="truncate-end">
             {[...running, ...finished].map(a => (
-              <Text key={a.id} color={colorOf(tierOfRun(a))}>
+              <Text key={a.id} color={avatarOfRun(a).color}>
                 {STATUS_GLYPH[a.status]}{' '}
               </Text>
             ))}
@@ -363,10 +370,11 @@ export function registerPane(on: On): void {
             {planned.length > 0 && <Text dimColor>{`${s.planned} · ${planned.length}`}</Text>}
             {planned.map(pl => {
               const tier = plannedTier(pl)
+              const av = plannedAvatar(pl)
               return (
                 <Box key={`plan-${pl.key}`} flexDirection="column" marginBottom={1}>
                   <Text dimColor wrap="truncate-end">
-                    <Text color={colorOf(tier)}>▢</Text> {pl.key} · {pl.title} ◷
+                    <Text color={av.color}>{glyphOf(av.costume)}</Text> {pl.key} · {pl.title} ◷
                   </Text>
                   <Text dimColor wrap="truncate-end">
                     {'  '}
