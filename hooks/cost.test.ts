@@ -11,6 +11,10 @@ type Usage = { input_tokens: number; output_tokens: number; cache_read_input_tok
 // what each of its model requests reports.
 const worker = async ($: Engine, on: On, model: string, request?: Usage) => {
   mock.clock(on)
+  // No telemetry database on the test machine: every cost here is the built-in rates'.
+  mock.store(on)
+  mock.env(on, { HOME: '/nowhere' })
+  on('process.run', () => ({ value: { exitCode: 14, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('agent.spawn', () => ({ model, agentId: 'a1' }))
   on('turn.complete', () => ({ text: '' }) as never)

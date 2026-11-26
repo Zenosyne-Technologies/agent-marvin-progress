@@ -40,6 +40,21 @@ export type AgentRun = {
   stepNote?: string
 }
 
+// One row of token-telemetry's `pricing` table, USD per million tokens.
+export type Rate = {
+  prefix: string
+  version: string
+  in: number
+  out: number
+  cacheR: number
+  cacheW: number
+  cacheW1h: number | null
+  effectiveFrom: number
+}
+
+// Prices for the cost estimate: telemetry rates once read, with the label naming them.
+export type Pricing = { rates: Rate[]; label: string; isLoaded: boolean; isRetried: boolean }
+
 export type Panel = {
   isCompact: boolean
   isDoneCollapsed: boolean
@@ -53,6 +68,7 @@ declare module 'claude-code' {
       agents: AgentRun[]
       panel: Panel
       now: number
+      pricing: Pricing
     }
   }
 }

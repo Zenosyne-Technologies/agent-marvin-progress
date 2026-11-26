@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { AgentRun, Flow, Panel, Phase, PlannedTask } from '../types'
+import type { AgentRun, Flow, Panel, Phase, PlannedTask, Pricing } from '../types'
+import { BUILTIN_LABEL, costOf, loadRates } from './pricing'
 
 const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'marvin-progress', key: 'agents' } as const, [])
@@ -11,6 +12,7 @@ const panel = atom({ plugin: 'marvin-progress', key: 'panel' } as const, {
   autoOpenedFor: '',
 })
 const now = atom({ plugin: 'marvin-progress', key: 'now' } as const, 0)
+const pricing = atom({ plugin: 'marvin-progress', key: 'pricing' } as const, { rates: [], label: BUILTIN_LABEL, isLoaded: false, isRetried: false })
 
 const TOOL = 'mcp__marvin-progress__progress'
 const STEP_TOOL = 'mcp__marvin-progress__step'
@@ -384,56 +386,10 @@ const tierModel = (tier: string): string => {
 // "Opus 5.5 · low" for a run, or just the model when no effort was seen.
 const runModel = (a: AgentRun): string => (a.effort ? `${modelName(a.model)} · ${effortWord(a.effort)}` : modelName(a.model))
 
-// USD per million tokens: input, output, cache read, cache write. The first row that
-// matches a model id wins, so a release sits above its family.
-// The engine reports tokens, not money, so the panel's cost is an estimate. It reports
-// one cache-write count with no split by lifetime; writes are priced at the 1-hour
-// rate (2x input), which is what Claude Code writes on a subscription.
-type Price = [input: number, output: number, cacheRead: number, cacheWrite: number]
-
-const PRICES: [RegExp, Price][] = [
-  [/(fable|mythos)-5-1/, [10, 50, 0.25, 20]],
-  [/fable|mythos/, [10, 50, 1, 20]],
-  [/opus-5-5/, [4, 20, 0.2, 8]],
-  [/opus/, [5, 25, 0.5, 10]],
-  [/sonnet-5-5/, [2, 10, 0.1, 4]],
-  [/sonnet-5/, [2, 10, 0.2, 4]],
-  [/sonnet/, [3, 15, 0.3, 6]],
-  [/haiku-5-5/, [0.1, 0.5, 0.01, 0.2]],
-  [/haiku/, [1, 5, 0.1, 2]],
-]
-
-// Haiku 5.5 is priced by prompt length: a request whose prompt (input, cache reads and
-// cache writes together) is over 100,000 tokens pays these prices instead.
-const HAIKU_LONG_PROMPT = 100_000
-const HAIKU_LONG: Price = [0.5, 2.5, 0.05, 1]
-
-type Usage = {
-  input_tokens: number
-  output_tokens: number
-  cache_read_input_tokens: number
-  cache_creation_input_tokens: number
-}
-
-const priceOf = (model: string, prompt: number): Price => {
-  const id = model.toLowerCase()
-  if (prompt > HAIKU_LONG_PROMPT && /haiku-5-5/.test(id)) return HAIKU_LONG
-  return PRICES.find(([re]) => re.test(id))?.[1] ?? [4, 20, 0.2, 8]
-}
-
-// `isRequest` says the usage is one model request, which is what a prompt-length price
-// is set by; a turn's sum is priced at the model's ordinary prices.
-const costOf = (model: string, u: Usage, isRequest: boolean): number => {
-  const prompt = isRequest ? (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) : 0
-  const [i, o, r, w] = priceOf(model, prompt)
-  return (
-    ((u.input_tokens || 0) * i +
-      (u.output_tokens || 0) * o +
-      (u.cache_read_input_tokens || 0) * r +
-      (u.cache_creation_input_tokens || 0) * w) /
-    1e6
-  )
-}
+// The engine reports tokens, not money, so the panel's cost is an estimate: priced from
+// token-telemetry's `pricing` table when it can be read, else from the built-in table
+// (see pricing.ts). It reports one cache-write count with no split by lifetime; writes
+// are priced at the 1-hour rate, which is what Claude Code writes.
 
 // Haiku 4.5 and the Claude 3 models have a 200K window; the rest, Haiku 5.5 included, 1M.
 const windowOf = (model: string): number => (/haiku-4|claude-3/i.test(model) ? 200_000 : 1_000_000)
@@ -665,7 +621,7 @@ const svg = (W: number, H: number, body: string): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${PANE_CSS}${CRAB_CSS}${body}</svg>`
 
 // The pane's own title already says "Agents": the header names the flow, if any.
-const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>): string => {
+const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>, label: string): string => {
   const s = tr()
   const gap = 6
   const tw = (W - gap * 2) / 3
@@ -678,7 +634,7 @@ const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>): stri
     W,
     headerHeight(title),
     `${title ? `<text class="t" ${startText(W, 0, 15)} font-family="${FONT}" font-size="14" font-weight="600">${xml(fitText(title, 14, W))}</text>` : ''}
-${tile(0, s.cost, '≈' + fmtCost(t.cost))}${tile(1, s.tokens, fmtTokens(t.tokens))}${tile(2, s.time, fmtTime(t.time))}`,
+${tile(0, fitText(`${s.cost} · ${label}`, 11, tw - 18), '≈' + fmtCost(t.cost))}${tile(1, s.tokens, fmtTokens(t.tokens))}${tile(2, s.time, fmtTime(t.time))}`,
   )
 }
 
@@ -790,10 +746,35 @@ async function autoOpen($: EngineInterface, key: string): Promise<void> {
   void $.ui.open({ id: PANE, title: tr().pane })
 }
 
+// Reads the telemetry rates into the `pricing` state (a session start always asks; the
+// store answers unless a day has passed), and once more after a failed read, and resolves
+// with what is known right now: the built-in rates until it has read them, so a cost is
+// never waited for.
+let isReading = false
+async function warmRates($: EngineInterface, isSessionStart = false): Promise<Pricing> {
+  const known = await read($, pricing)
+  if (isReading) return known
+  if (!isSessionStart && known.isLoaded && (known.rates.length > 0 || known.isRetried)) return known
+  isReading = true
+  void readRates($, known.isLoaded && !isSessionStart)
+  return known
+}
+
+async function readRates($: EngineInterface, isRetry: boolean): Promise<void> {
+  try {
+    const r = await loadRates($)
+    await update($, pricing, () => ({ rates: r.rates, label: r.label, isLoaded: true, isRetried: isRetry }))
+  } finally {
+    isReading = false
+  }
+}
+
 export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     lang = await detectLang($, options.language)
+    // Rates are read later, never awaited here: a busy database must not hold the session start.
+    void warmRates($, true)
     await $.tool.register({
       name: 'progress',
       description:
@@ -972,6 +953,7 @@ export const register: Register = (on, options) => {
     if (!agentId || !usage) return result
 
     const model = usage.model || e.model
+    const { rates } = await warmRates($)
     await update($, agents, list =>
       list.map((a): AgentRun =>
         a.agentId !== agentId
@@ -994,7 +976,7 @@ export const register: Register = (on, options) => {
                 (usage.output_tokens || 0) +
                 (usage.cache_read_input_tokens || 0) +
                 (usage.cache_creation_input_tokens || 0),
-              costUsd: a.costUsd + costOf(model, usage, true),
+              costUsd: a.costUsd + costOf(model, usage, true, rates),
               steps: a.steps + 1,
             },
       ),
@@ -1006,6 +988,7 @@ export const register: Register = (on, options) => {
     const agentId = e.agentId
     if (agentId) {
       const at = await $.clock.now()
+      const { rates } = await warmRates($)
       await update($, agents, list =>
         list.map((a): AgentRun => {
           if (a.agentId !== agentId) return a
@@ -1023,7 +1006,7 @@ export const register: Register = (on, options) => {
                     e.usage.output_tokens +
                     e.usage.cache_read_input_tokens +
                     e.usage.cache_creation_input_tokens,
-                  costUsd: costOf(e.usage.model || a.model, e.usage, false),
+                  costUsd: costOf(e.usage.model || a.model, e.usage, false, rates),
                 }
               : {}),
           }
@@ -1047,6 +1030,7 @@ export const register: Register = (on, options) => {
     const finished = list.filter(a => a.status !== 'running').reverse()
     const planned = plannedOf(f, list)
     const t = totals(list, at)
+    const { label } = await read($, pricing)
     // The pane's title says "Agents"; inside, only the flow's own name.
     const title = f && !f.isFinished ? f.title : ''
 
@@ -1067,7 +1051,7 @@ export const register: Register = (on, options) => {
       />
     )
     const isEmpty = list.length === 0 && planned.length === 0
-    const summary = `≈${fmtCost(t.cost)}, ${fmtTokens(t.tokens)} ${s.tokensWord}, ${fmtTime(t.time)}`
+    const summary = `≈${fmtCost(t.cost)} ${label}, ${fmtTokens(t.tokens)} ${s.tokensWord}, ${fmtTime(t.time)}`
 
     if (e.surface === 'desktop' && 'Svg' in ui) {
       const { Svg } = ui
@@ -1099,7 +1083,7 @@ export const register: Register = (on, options) => {
             <Svg key={`grid-${i}`} source={gridSvg(W, tileH)} alt="dotted grid" width={W} height={tileH} />
           ))}
           <Box flexDirection="column" position="absolute" top={0} left={0} right={0} alignItems={align}>
-            <Svg source={headerSvg(W, title, t)} alt={title ? `${title}: ${summary}` : summary} width={W} height={headerHeight(title)} />
+            <Svg source={headerSvg(W, title, t, label)} alt={title ? `${title}: ${summary}` : summary} width={W} height={headerHeight(title)} />
             {toggleCompact}
             {isEmpty && <Text dimColor>{s.empty}</Text>}
             {running.length > 0 && section('h-run', `${s.running} · ${running.length}`)}
@@ -1165,7 +1149,7 @@ export const register: Register = (on, options) => {
           {toggleCompact}
         </Box>
         <Text dimColor>
-          ≈{fmtCost(t.cost)} · {fmtTokens(t.tokens)} {s.tokensWord} · {fmtTime(t.time)}
+          ≈{fmtCost(t.cost)} {label} · {fmtTokens(t.tokens)} {s.tokensWord} · {fmtTime(t.time)}
         </Text>
         {p.isCompact ? (
           <Text wrap="truncate-end">
