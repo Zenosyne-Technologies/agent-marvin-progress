@@ -1,10 +1,11 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
-import type { AgentRun, Fleet, FleetRow, Snapshot } from '../../types'
+import type { AgentRun, FleetRow, Snapshot } from '../../types'
 import { MOD_COSTUMES } from '../avatar'
 import { QUESTIONS_SHAPE } from '../kit-literals'
 import { GATES } from '../runpath'
+import { ALL_VALUES } from '../verdict'
 import { FLEET_DEFAULT, marvinSession, tr } from '../state'
 import { CAP, EPIC_KEY, KEY_CAP, LABEL_CAP, MARKER, MAX_AGENTS, MAX_NUM, ROUND_CAP, STATUS_FILE, UNSAFE, cap, ownGitDir, parseMarker, readMarker } from './writer'
 
@@ -40,7 +41,7 @@ const optStr = (v: unknown, max = CAP): boolean => v === undefined || str(v, max
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_NUM
 const optNum = (v: unknown): boolean => v === undefined || num(v)
 const optTrue = (v: unknown): boolean => v === undefined || typeof v === 'boolean'
-const VERDICTS = ['PASS', 'FAIL', 'NOTES', '?']
+const VERDICTS: readonly string[] = [...ALL_VALUES, '?']
 const STATES = ['working', 'idle', 'waiting'] as const
 const isGate = (v: unknown): boolean => v === null || GATES.includes(v as never)
 

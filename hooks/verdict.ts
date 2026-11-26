@@ -7,18 +7,28 @@
 
 import type { Gate } from 'marvin'
 
+import { GATE_OF, VERDICTS } from './kit-contract'
+
 export type VerdictValue = 'PASS' | 'FAIL' | 'NOTES'
 
-const VALUES: Partial<Record<Gate, readonly VerdictValue[]>> = {
-  'validate-completion': ['PASS', 'FAIL'],
-  'validate-security': ['PASS', 'FAIL'],
-  'validate-visual': ['PASS', 'NOTES'],
-}
+const KNOWN: readonly string[] = ['PASS', 'FAIL', 'NOTES'] satisfies VerdictValue[]
+const isValue = (v: string): v is VerdictValue => KNOWN.includes(v)
 
-const STRICT = /^VERDICT: (PASS|FAIL|NOTES)$/
+/** Each validator gate's values, from the kit contract: VERDICTS per persona, keyed by GATE_OF's gate. */
+export const GATE_VALUES: Partial<Record<Gate, readonly VerdictValue[]>> = Object.fromEntries(
+  Object.entries(VERDICTS).flatMap(([persona, values]) => {
+    const gate = GATE_OF[persona]
+    return gate ? [[gate, values.filter(isValue)]] : []
+  }),
+)
+
+/** Every value any validator may give, each once. */
+export const ALL_VALUES: readonly VerdictValue[] = [...new Set(Object.values(GATE_VALUES).flat())]
+
+const STRICT = /^VERDICT: ([A-Z]+)$/
 
 export function parseVerdict(text: string, gate?: Gate | null): VerdictValue | null {
-  const allowed: readonly VerdictValue[] = (gate ? VALUES[gate] : undefined) ?? ['PASS', 'FAIL', 'NOTES']
+  const allowed: readonly VerdictValue[] = (gate ? GATE_VALUES[gate] : undefined) ?? ALL_VALUES
   let isFenced = false
   let seen = 0
   let value: VerdictValue | null = null
@@ -30,8 +40,8 @@ export function parseVerdict(text: string, gate?: Gate | null): VerdictValue | n
     if (isFenced || !raw.startsWith('VERDICT:')) continue
     seen++
     const m = STRICT.exec(raw.replace(/[ \t\r]+$/, ''))
-    const v = m ? (m[1] as VerdictValue) : null
-    value = v && allowed.includes(v) ? v : null
+    const v = m?.[1]
+    value = v && isValue(v) && allowed.includes(v) ? v : null
   }
   return seen === 1 ? value : null
 }

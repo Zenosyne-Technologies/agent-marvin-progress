@@ -1,6 +1,7 @@
 import type { MarvinPersonas, MarvinSprite, Tier } from 'marvin'
 
 import { COSTUME_ART } from './costumes'
+import { COSTUMES, MOTIONS } from './kit-contract'
 
 // Each `marvin:*` persona declares its own crab in its frontmatter; marvin's module
 // publishes the declarations in `marvin.personas` (progress-panel.md, "Avatars"). This
@@ -11,11 +12,11 @@ import { COSTUME_ART } from './costumes'
 
 export type Avatar = { costume: string; color: string; motion: string; sprite?: MarvinSprite }
 
-// The mod's copy of the closed vocabularies (`COSTUMES` and `MOTIONS` in marvin's
-// hooks/progress/contract.ts), used when marvin publishes none; a published list is
-// intersected with these, so a slug the mod has no art or CSS for always falls back.
-export const MOD_COSTUMES: readonly string[] = ['engineer', 'builder', 'racer', 'detective', 'inspector', 'guard', 'painter', 'scribe', 'ponytail', 'courier', 'climber', 'astronaut', 'conductor', 'generic']
-export const MOD_MOTIONS: readonly string[] = ['walk', 'turn', 'tap', 'run', 'sweep', 'tick', 'bob', 'scribble', 'swish', 'climb', 'float']
+// The closed vocabularies (`COSTUMES` and `MOTIONS` of the kit contract, kit-contract.ts),
+// used when marvin publishes none; a published list is intersected with these, and the
+// costumes with the mod's art, so a slug the mod has no art or CSS for always falls back.
+export const MOD_COSTUMES: readonly string[] = COSTUMES
+export const MOD_MOTIONS: readonly string[] = MOTIONS
 
 // Plain clay body, grey accent, walking only.
 export const GENERIC: Avatar = { costume: 'generic', color: '#888780', motion: 'walk' }

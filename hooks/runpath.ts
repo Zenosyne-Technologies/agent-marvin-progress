@@ -1,55 +1,22 @@
 import type { Gate, MarvinPersonas } from 'marvin'
 
 import type { RunLink } from '../types'
+import { GATE_OF, PERSONAS, RUNGS } from './kit-contract'
 
 // A run's own write path (briefing.md item 11 owns the layout):
 //   .marvin/runs/<session>/<KEY|adhoc>/<UTC ts>-<persona>[-<rung>][-a<n>][-<slice>].md
 // Persona, rung and slice names all hyphenate, so the filename is split with the known
-// lists: marvin's published registry, else the copies below of the kit's
-// hooks/progress/contract.ts (PERSONAS, RUNGS, GATE_OF), kept for a marvin whose module
-// published nothing.
+// lists: marvin's published registry, else the kit contract's own (PERSONAS, RUNGS,
+// GATE_OF in kit-contract.ts, vendored verbatim), for a marvin whose module published nothing.
 
 export type RunRef = RunLink
 
-export const FALLBACK_PERSONAS: readonly string[] = [
-  'marvin:developer',
-  'marvin:developer-small',
-  'marvin:developer-micro',
-  'marvin:escalation-small-xhigh',
-  'marvin:escalation-high',
-  'marvin:escalation-xhigh',
-  'marvin:escalation-max',
-  'marvin:escalation-frontier',
-  'marvin:validator-completion',
-  'marvin:validator-security',
-  'marvin:validator-visual',
-  'marvin:documenter',
-  'marvin:ponytail',
-  'marvin:researcher',
-  'marvin:codex',
-]
+export const FALLBACK_PERSONAS: readonly string[] = PERSONAS
+export const FALLBACK_RUNGS: readonly string[] = RUNGS
+export const FALLBACK_GATE_OF: Readonly<Record<string, Gate | null>> = GATE_OF
 
-export const FALLBACK_RUNGS: readonly string[] = ['small-xhigh', 'high', 'xhigh', 'max', 'frontier']
-
-export const FALLBACK_GATE_OF: Readonly<Record<string, Gate | null>> = {
-  'marvin:developer': 'build',
-  'marvin:developer-small': 'build',
-  'marvin:developer-micro': 'build',
-  'marvin:escalation-small-xhigh': 'build',
-  'marvin:escalation-high': 'build',
-  'marvin:escalation-xhigh': 'build',
-  'marvin:escalation-max': 'build',
-  'marvin:escalation-frontier': 'build',
-  'marvin:validator-completion': 'validate-completion',
-  'marvin:validator-security': 'validate-security',
-  'marvin:validator-visual': 'validate-visual',
-  'marvin:documenter': 'document',
-  'marvin:ponytail': null,
-  'marvin:researcher': null,
-  'marvin:codex': null,
-}
-
-export const GATES: readonly Gate[] = ['build', 'validate-completion', 'validate-security', 'validate-visual', 'document']
+/** Every gate, in lifecycle order: GATE_OF's gates, each once. */
+export const GATES: readonly Gate[] = [...new Set(Object.values(GATE_OF).filter((g): g is Gate => g !== null))]
 
 const bare = (name: string): string => name.replace(/^marvin:/, '')
 
