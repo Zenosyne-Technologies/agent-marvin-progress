@@ -8,11 +8,11 @@ const pane = { title: '', isFocused: false, bodyColumns: 60, placement: 'dock', 
 
 const plan = {
   tool: PROGRESS,
-  title: 'Ship the thing',
-  phase: 'delegate',
+  milestone: 'M1',
+  epic: 'Ship the thing',
   tasks: [
-    { title: 'Write the parser', tier: 'careful' },
-    { title: 'Wire the CLI', tier: 'light', after: [1] },
+    { key: 'AOS-1', title: 'Write the parser', size: 'm', persona: 'marvin:developer', after: [] },
+    { key: 'AOS-2', title: 'Wire the CLI', size: 's', after: ['AOS-1'] },
   ],
 } as const
 
@@ -25,51 +25,58 @@ for (const surface of ['terminal', 'desktop'] as const) {
       return { value: { isPlaced: true } }
     })
 
-    const reported = await $.tool.call(plan as never)
-    expect(reported).toMatchObject({ result: 'ok: Tasks 0/2' })
+    expect(await $.tool.call(plan as never)).toMatchObject({ result: 'ok: 0/2' })
 
     const ui = await $.ui.mount({ plugin: PLUGIN, surface, component: 'AbovePrompt', props: band })
     // Two planned tasks, none started: the crew button counts both.
     expect((await ui.find({ key: 'marvin-agents' }))?.props.label).toBe('×2')
 
-    await $.tool.call({ tool: PROGRESS, done: 1 } as never)
+    expect(await $.tool.call({ tool: PROGRESS, closed: ['AOS-1'] } as never)).toMatchObject({ result: 'ok: 1/2' })
     expect(opened).toEqual(['marvin-agents'])
     expect(await $.tool.call({ tool: PROGRESS, finished: true } as never)).toMatchObject({ result: 'ok: Done' })
   })
 
-  // The schema's enum and bounds are advice to the model: a call outside them must still draw.
+  test(`${surface}: the pane lists planned tasks with their persona and blockers`, async ($, on) => {
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+    await $.tool.call(plan as never)
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface, component: 'Pane', requestId: 'marvin-agents', props: pane })
+    expect(await ui.find({ text: /Planned · 2/ })).toBeDefined()
+    const drawn = JSON.stringify(await ui.drawn())
+    expect(drawn).toContain('AOS-1')
+    expect(drawn).toContain('Write the parser')
+    expect(drawn).toContain('after AOS-1')
+  })
+
+  // The schema is advice to the model: a call outside it must still draw.
   test(`${surface}: input outside the tool's schema cannot break the drawing`, async ($, on) => {
     on('ui.open', () => ({ value: { isPlaced: true } }))
     const tasks = [
-      { title: 'Odd one', tier: '__proto__' },
-      { title: 'Odd two', tier: 'constructor' },
-      ...Array.from({ length: 500 }, (_, i) => ({ title: `Task ${i}`, tier: 'light' })),
+      { key: 'K-1', title: 'Odd one', persona: '__proto__', after: ['constructor'] },
+      { key: '../../x', title: 'Odd two', size: 'huge', after: 'nope' },
+      { title: 'No key' },
+      ...Array.from({ length: 500 }, (_, i) => ({ key: `T-${i}`, title: `Task ${i}`, after: [] })),
     ]
-    const reported = await $.tool.call({ tool: PROGRESS, title: 'Odd input', phase: 'delegate', tasks, total: 1e9 } as never)
-    expect(reported).toMatchObject({ result: 'ok: Tasks 0/200' })
+    const reported = await $.tool.call({ tool: PROGRESS, epic: 'Odd input', tasks, closed: 'nope' } as never)
+    expect(reported).toMatchObject({ result: 'ok: 0/200' })
 
     const bar = await $.ui.mount({ plugin: PLUGIN, surface, component: 'AbovePrompt', props: band })
     expect((await bar.find({ key: 'marvin-agents' }))?.props.label).toBe('×200')
 
     const ui = await $.ui.mount({ plugin: PLUGIN, surface, component: 'Pane', requestId: 'marvin-agents', props: pane })
     expect(await ui.find({ text: /Planned · 200/ })).toBeDefined()
-    const drawn = (await ui.findAll({ type: 'Svg' })).map(el => String(el.props.source)).join('')
+    const drawn = JSON.stringify(await ui.drawn())
     expect(drawn).not.toContain('native code')
     expect(drawn).not.toContain('[object')
+    expect(drawn).not.toContain('../../x')
   })
 
-  // The stored title is clipped, so the incoming one is clipped before the two are compared.
-  test(`${surface}: a title past the cap is still the same flow`, async ($, on) => {
+  test(`${surface}: a new epic is a new flow`, async ($, on) => {
     on('ui.open', () => ({ value: { isPlaced: true } }))
-    const long = 'L'.repeat(500)
-
-    const first = await $.tool.call({ tool: PROGRESS, title: long, phase: 'delegate', total: 4, done: 2 } as never)
-    expect(first).toMatchObject({ result: 'ok: Tasks 2/4' })
-
-    // Repeating the long title keeps the counters instead of starting over at 0/0.
-    expect(await $.tool.call({ tool: PROGRESS, title: long } as never)).toMatchObject({ result: 'ok: Tasks 2/4' })
-
-    const started = await $.tool.call({ tool: PROGRESS, title: 'Another flow', phase: 'delegate', total: 3 } as never)
-    expect(started).toMatchObject({ result: 'ok: Tasks 0/3' })
+    await $.tool.call(plan as never)
+    expect(await $.tool.call({ tool: PROGRESS, closed: ['AOS-1'] } as never)).toMatchObject({ result: 'ok: 1/2' })
+    // Repeating the epic keeps the counters.
+    expect(await $.tool.call({ tool: PROGRESS, epic: 'Ship the thing' } as never)).toMatchObject({ result: 'ok: 1/2' })
+    const next = await $.tool.call({ tool: PROGRESS, epic: 'Another epic', tasks: [{ key: 'AOS-9', title: 'Nine', after: [] }] } as never)
+    expect(next).toMatchObject({ result: 'ok: 0/1' })
   })
 }

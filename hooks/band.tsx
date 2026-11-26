@@ -1,0 +1,253 @@
+import { atom, read, update } from 'claude-code'
+import type { On } from 'claude-code'
+
+import type { AgentRun, Flow } from '../types'
+import { BAR_H, CELL, CRAB_BOX, CRAB_CSS, CRAB_W, FONT, H, cells, crab, fitText, noise, textWidth, xml } from './draw'
+import { activeTask, flowLabel, ratio, taskLabel, taskStates, totalOf } from './flow'
+import { PANEL_DEFAULT, isRtl, togglePane, tr } from './state'
+
+// The band above the prompt, shared with marvin's open-questions sidebar
+// (progress-panel.md, "Shared band"): ONE row, this mod's segment first, then
+// `await next(e)`, the row of whatever sits beneath in the chain (marvin's questions
+// segment in a Marvin session). Claude Code's own placeholder ({ type: 'engine' }) is
+// dropped, never nested: the desktop drops a band that nests it. Nothing to show means
+// `next(e)` comes back unchanged. The segment beneath is never cut: only this one
+// shrinks, dropping the epic title, then the milestone, then the bar's label.
+
+const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
+const agents = atom({ plugin: 'marvin-progress', key: 'agents' } as const, [])
+const panel = atom({ plugin: 'marvin-progress', key: 'panel' } as const, PANEL_DEFAULT)
+const session = atom({ plugin: 'marvin-progress', key: 'session' } as const, { isMarvin: null })
+const inflight = atom({ plugin: 'marvin-progress', key: 'inflight' } as const, 0)
+
+const ACCENT = '#8f8cf4'
+const DONE = '#5fbf8f'
+
+/** What the row says, before it is fitted to a width. */
+export type BandModel = {
+  milestone: string
+  epic: string
+  label: string
+  ratio: number
+  /** Tasks done plus tasks in flight, out of the total: the bar's faint layer. */
+  reach: number
+  total: number
+  hasBar: boolean
+  isFinished: boolean
+  active: string
+  crew: number
+  isWorking: boolean
+}
+
+type Fit = { title: string; label: string }
+
+// The narrowing order: whole title, milestone only, no title, then no bar label.
+const fits = (m: BandModel): Fit[] => {
+  const both = [m.milestone, m.epic].filter(Boolean).join(' · ')
+  const out: Fit[] = [{ title: both, label: m.label }]
+  if (m.milestone && m.epic) out.push({ title: m.milestone, label: m.label })
+  if (both) out.push({ title: '', label: m.label })
+  if (m.label) out.push({ title: '', label: '' })
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// Width of what is beneath, in terminal cells (an Svg counts its pixels at 8 a cell).
+
+type El = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
+const widthOf = (node: unknown): number => {
+  if (typeof node === 'string') return cells(node)
+  if (!node || typeof node !== 'object') return 0
+  const el = node as El
+  if (el.type === 'Svg') return Math.ceil(Number(el.props?.width ?? 0) / 8)
+  const kids = (el.children ?? []).map(widthOf)
+  if (el.type === 'Button') return Math.max(cells(String(el.props?.label ?? '')), kids.reduce((a, b) => a + b, 0)) + 2
+  if (el.type === 'Box' && el.props?.flexDirection === 'column') return Math.max(0, ...kids)
+  const gap = el.type === 'Box' ? Number(el.props?.gap ?? 0) * Math.max(0, kids.length - 1) : 0
+  return kids.reduce((a, b) => a + b, 0) + gap
+}
+
+// ---------------------------------------------------------------------------
+// Desktop: the segment is one Svg (title, bar, label and the active task) plus its buttons.
+
+const DOT_X = 16
+
+const svgNeed = (m: BandModel, f: Fit): number => {
+  const title = f.title ? textWidth(f.title, 13) + 12 : 0
+  const pill = f.label ? textWidth(f.label, 11) + 24 : 0
+  const bar = m.hasBar ? Math.max(60, pill + 20) + 10 : 0
+  const active = m.active ? Math.min(textWidth(m.active, 12.5), 260) + 8 : 0
+  return DOT_X + title + bar + active + CRAB_W + 6
+}
+
+export const rowSvg = (m: BandModel, f: Fit, W: number): string => {
+  const rtl = isRtl()
+  const title = f.title ? fitText(f.title, 13, Math.max(40, W * 0.4)) : ''
+  const BAR_X = Math.round(DOT_X + (title ? textWidth(title, 13) + 12 : 0))
+  const activeW = m.active ? Math.min(textWidth(m.active, 12.5) + 8, Math.max(0, W - BAR_X - (m.hasBar ? 70 : 0) - CRAB_W - 6)) : 0
+  const BAR_W = m.hasBar ? Math.max(40, W - BAR_X - activeW - CRAB_W - 16) : 0
+  const color = m.isFinished ? DONE : ACCENT
+  const y0 = (H - BAR_H) / 2
+  const fillW = Math.round(BAR_W * m.ratio)
+  const runW = Math.round(BAR_W * m.reach)
+  // Positions are worked out left to right; right to left mirrors each box inside the
+  // bar (`bx`) and across the row (`rx`). Text is never mirrored.
+  const bx = (x: number, w: number): number => (rtl ? BAR_W - x - w : x)
+  const rx = (x: number, w: number): number => (rtl ? W - x - w : x)
+
+  // Dithered fill: sparse at the start, dense toward the head; in flight drawn faint.
+  const dots: string[] = []
+  const faint: string[] = []
+  const cols = Math.floor(fillW / CELL)
+  const rows = Math.floor(BAR_H / CELL)
+  for (let c = 0; c < cols; c++) {
+    const density = 0.35 + 0.6 * Math.pow(c / Math.max(1, cols), 1.2)
+    for (let r = 0; r < rows; r++) {
+      if (noise(c, r) < density) dots.push(`<rect class="t${Math.floor(noise(r, c) * 4)}" x="${bx(c * CELL + 1, 2)}" y="${r * CELL + 1}" width="2" height="2"/>`)
+    }
+  }
+  for (let c = cols; c < Math.floor(runW / CELL); c++) {
+    for (let r = 0; r < rows; r++) {
+      if (noise(c + 7, r + 3) < 0.2) faint.push(`<rect class="t${Math.floor(noise(r + 5, c) * 4)}" x="${bx(c * CELL + 1, 1.7)}" y="${r * CELL + 1}" width="1.7" height="1.7"/>`)
+    }
+  }
+  const ticks: string[] = []
+  for (let i = 1; i < m.total; i++) {
+    const x = Math.round((BAR_W * i) / m.total)
+    if (x > fillW + 4) ticks.push(`<rect x="${bx(x, 1.5)}" y="${BAR_H / 2 - 4}" width="1.5" height="8" rx="0.75"/>`)
+  }
+  const pillW = f.label ? Math.round(18 + f.label.length * 6.6) : 0
+  const pillX = bx(Math.max(0, Math.min(BAR_W - pillW, fillW - pillW)), pillW)
+  const titleAt = rtl ? `x="${W - DOT_X}" direction="rtl" text-anchor="start"` : `x="${DOT_X}"`
+  const activeX = BAR_X + (m.hasBar ? BAR_W + 10 : 0)
+  const active = m.active ? fitText(m.active, 12.5, activeW) : ''
+  const activeAt = rtl ? `x="${W - activeX}" text-anchor="end"` : `x="${activeX}"`
+  const bar = m.hasBar
+    ? `<g transform="translate(${rx(BAR_X, BAR_W)},${y0})">
+<rect class="k" width="${BAR_W}" height="${BAR_H}" rx="${BAR_H / 2}"/>
+<g clip-path="url(#c)"><g fill="${color}">${dots.join('')}</g><g fill="${color}" opacity="0.45">${faint.join('')}</g><g class="tk">${ticks.join('')}</g></g>
+${f.label ? `<rect x="${pillX}" width="${pillW}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${color}"/><text x="${pillX + pillW / 2}" y="${BAR_H / 2 + 4}" text-anchor="middle"${rtl ? ' direction="rtl"' : ''} font-family="${FONT}" font-size="11" font-weight="600" fill="#ffffff">${xml(f.label)}</text>` : ''}
+</g>`
+    : ''
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+<style>
+.t{fill:#1f1f1f}.m{fill:#6b6b68}.k{fill:#e4e4e2}.tk{fill:#b4b4b0}
+@media (prefers-color-scheme: dark){.t{fill:#ececec}.m{fill:#a8a8a4}.k{fill:#2c2c2c}.tk{fill:#5a5a5a}}
+.t0,.t1,.t2,.t3{animation:tw ${m.isFinished ? 3.2 : 2.2}s ease-in-out infinite}
+.t1{animation-duration:${m.isFinished ? 3.8 : 2.8}s;animation-delay:-.7s}.t2{animation-duration:${m.isFinished ? 4.4 : 1.9}s;animation-delay:-1.3s}.t3{animation-duration:${m.isFinished ? 3.5 : 3.3}s;animation-delay:-.4s}
+@keyframes tw{0%,100%{opacity:1}50%{opacity:${m.isFinished ? 0.8 : 0.3}}}
+@media (prefers-reduced-motion: reduce){.t0,.t1,.t2,.t3{animation:none}}
+</style>
+<defs><clipPath id="c"><rect x="0" y="0" width="${BAR_W}" height="${BAR_H}" rx="${BAR_H / 2}"/></clipPath></defs>
+<circle cx="${rtl ? W - 5 : 5}" cy="${H / 2}" r="4" fill="${color}"/>
+${title ? `<text class="t" ${titleAt} y="${H / 2 + 4.5}" font-family="${FONT}" font-size="13" font-weight="500">${xml(title)}</text>` : ''}
+${bar}
+${active ? `<text class="m" ${activeAt} y="${H / 2 + 4.5}" font-family="${FONT}" font-size="12.5" font-variant-numeric="tabular-nums">${xml(active)}</text>` : ''}
+${CRAB_CSS}${crab(rx(W - CRAB_W + 1, CRAB_BOX * 0.8), 0, 'other', false, m.isWorking, 0.8, rtl)}
+</svg>`
+}
+
+// ---------------------------------------------------------------------------
+// Terminal: the same segment in text cells.
+
+const MIN_BAR = 6
+const termNeed = (m: BandModel, f: Fit): number =>
+  2 + (f.title ? cells(f.title) + 1 : 0) + (m.hasBar ? MIN_BAR + 2 + 1 : 0) + (f.label ? cells(f.label) + 1 : 0) + (m.active ? cells(m.active) + 3 : 0) + cells(`×${m.crew}`) + 3 + 3
+
+const barText = (r: number, width: number): string => {
+  const filled = Math.round(width * r)
+  return '▕' + '█'.repeat(filled) + '░'.repeat(Math.max(0, width - filled)) + '▏'
+}
+
+// ---------------------------------------------------------------------------
+
+/** The row's content, or null when this mod has nothing to show. */
+export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: boolean, pending: number): BandModel | null {
+  const states = isMarvin ? taskStates(list, f) : []
+  const active = activeTask(list, states)
+  const activeText = active ? taskLabel(list, active) : pending > 0 ? `${pending} ${tr().dispatching}` : ''
+  if (!f && !(isMarvin && (activeText || pending > 0))) return null
+  const total = f ? totalOf(f) : 0
+  const inFlight = states.filter(s => s.status === 'running').length + pending
+  const planned = f ? f.tasks.filter(t => !list.some(a => a.link?.key === t.key) && !f.closed.includes(t.key)).length : 0
+  return {
+    milestone: f?.milestone ?? '',
+    epic: f?.epic ?? '',
+    label: flowLabel(f, tr().done),
+    ratio: ratio(f),
+    reach: total ? Math.min(1, ((f?.done ?? 0) + inFlight) / total) : 0,
+    total,
+    hasBar: !!f && (total > 0 || f.isFinished),
+    isFinished: !!f?.isFinished,
+    active: activeText,
+    crew: list.length + planned,
+    isWorking: list.some(a => a.status === 'running'),
+  }
+}
+
+export function registerBand(on: On): void {
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey || (await read($, panel)).isBandDismissed) return next(e)
+    const f = await read($, flow)
+    const list = await read($, agents)
+    const isMarvin = (await read($, session)).isMarvin === true
+    const m = bandModel(f, list, isMarvin, await read($, inflight))
+    if (!m) return next(e)
+    const drawn = await Promise.resolve(next(e)).catch(() => null)
+    const beneath = drawn && typeof drawn === 'object' && (drawn as El).type !== 'engine' ? drawn : null
+    const room = Math.max(10, (e.props.bodyColumns || 100) - (beneath ? widthOf(beneath) + 1 : 0))
+
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const crewButton = <Button key="marvin-agents" label={`×${m.crew}`} plain onPress={() => void togglePane($)} />
+    const dismiss = <Button key="marvin-dismiss" label="✕" plain role="dismiss" onPress={() => update($, panel, p => ({ ...p, isBandDismissed: true }))} />
+    const under = beneath ? (
+      <Box key="marvin-beneath" flexShrink={0}>
+        {beneath}
+      </Box>
+    ) : null
+    const options = fits(m)
+
+    // The terminal's element table is completed with an `Svg` that draws nothing: test the surface too.
+    const ui = $.ui.resolve(e)
+    if (e.surface !== 'terminal' && 'Svg' in ui) {
+      const { Svg } = ui
+      // About 8 CSS px a column; the count, the dismiss and their gaps take the rest.
+      const px = Math.max(100, Math.min(1600, room * 8 - 72))
+      const fit = options.find(o => svgNeed(m, o) <= px) ?? options.at(-1) ?? { title: '', label: '' }
+      const alt = [fit.title, fit.label, m.active].filter(Boolean).join(', ')
+      return (
+        <Box flexDirection="row" alignItems="center">
+          <Box key="marvin-segment" flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center" gap={1} flexShrink={1}>
+            <Svg source={rowSvg(m, fit, px)} alt={alt || tr().marvin} width={px} height={H} />
+            {crewButton}
+            {dismiss}
+          </Box>
+          {under}
+        </Box>
+      )
+    }
+
+    const fit = options.find(o => termNeed(m, o) <= room) ?? options.at(-1) ?? { title: '', label: '' }
+    const barW = Math.max(MIN_BAR, Math.min(30, room - termNeed(m, fit) + MIN_BAR))
+    const color = m.isFinished ? DONE : ACCENT
+    return (
+      <Box flexDirection="row">
+        <Box key="marvin-segment" flexDirection="row" gap={1} flexShrink={1}>
+          <Text color={color}>●</Text>
+          {fit.title ? <Text wrap="truncate-end">{fit.title}</Text> : null}
+          {m.hasBar ? <Text color={color}>{barText(m.ratio, barW)}</Text> : null}
+          {fit.label ? <Text bold>{fit.label}</Text> : null}
+          {m.active ? (
+            <Text dimColor wrap="truncate-end">
+              {(fit.label || m.hasBar ? '· ' : '') + m.active}
+            </Text>
+          ) : null}
+          {crewButton}
+          {dismiss}
+        </Box>
+        {under}
+      </Box>
+    )
+  })
+}

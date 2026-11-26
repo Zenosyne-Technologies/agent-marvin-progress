@@ -1,16 +1,28 @@
 # marvin-progress
 
-A Claude Code mod: a live progress band above the prompt and a panel of subagents, for [Marvin](https://github.com/Zenosyne-Technologies/agent-operating-kit) (the Agentic Operating System). An optional companion of the `marvin` plugin: it declares `dependencies: ["marvin"]` and does not load without it.
+A Claude Code mod: a live progress band above the prompt and a panel of subagents, for [Marvin](https://github.com/Zenosyne-Technologies/agent-operating-kit) (the Agentic Operating System). An optional companion of the `marvin` plugin: it declares `dependencies: ["marvin"]`, so without `marvin` installed it does not load at all (Claude Code reports the dependency unsatisfied). The kit's side of the seam is `.marvin/agents/progress-panel.md`.
 
-- **Progress band**: the flow's title, phase, accepted tasks out of planned, and a button with the crew size that opens the panel. It appears once something reports progress.
-- **Agents panel** (`/marvin-agents` toggles it; `/marvin-agents open` opens it or brings it forward without toggling): running, finished and planned subagents with model, effort, task progress, context, estimated cost and time. `prefers-reduced-motion` stops the animations.
+- **Progress band**: one row above the prompt, `Milestone · Epic  ▕██████░░░░▏ 3/7 · AOS-312 › validate-security r2  ×4`. The `×N` button counts the crew (runs plus planned tasks) and opens the agents panel; `✕` hides the band until the next report or dispatch. Before any `progress` call it shows only the active key and gate. It shares the line with marvin's open-questions segment (`❓ N`): this mod draws its segment first and whatever sits beneath it in the hook chain after it, Claude Code's own placeholder dropped. The questions segment is never cut: when the line is narrow this segment drops the epic title, then the milestone, then the bar's label.
+- **Agents panel** (`/marvin-agents` toggles it; `/marvin-agents open` opens it or brings it forward without toggling): sections *Running*, *Planned* and *Done* (collapsible). Runs group under their issue key with a gate strip, `build ✓ › completion ✓ › security ● › document ○` (`visual`, advisory, appears when a visual validator ran). A row shows the persona, its tier colour and crab, model and effort, rung and round, the worker's step bar (or its context fill in grey), tokens, estimated cost and time; the header keeps the totals. `prefers-reduced-motion` stops the animations.
 - **Fleet view** (`/marvin-fleet`): a stub for now; it says the view is not built yet.
 
 Slash commands cannot be namespaced by a mod, hence the `marvin-` prefix.
 
+## The flow model
+
+The orchestrator reports the plan; the runs show where each task stands.
+
+- **`mcp__marvin-progress__progress`** takes `{ milestone?, epic?, tasks?, closed?, finished? }`, each task `{ key, title, size?, persona?, after }` (`persona` a `marvin:*` name, `after` the keys it waits for). Fields left out keep their value; `closed` adds keys, each counted once; a new milestone or epic starts a new flow. The orchestrator calls it at milestone or epic start, on a re-plan, at task close and at epic end, never per gate. Only the main session can: a call from a subagent is ignored.
+- **Gates from the runs.** When a `marvin:*` agent spawns, the mod reads its brief for the agent's own run path, the repo-relative `.marvin/runs/<session>/<KEY|adhoc>/<UTC ts>-<persona>[-<rung>][-a<n>][-<slice>].md` whose persona is the agent's own (absolute paths, such as a ledger or a prior report to read, are skipped). The filename is split with marvin's published persona and rung lists (`marvin.personas`), or the mod's copy of the kit contract when marvin published none. The persona gives the gate: builders and the escalation ladder `build`, the validators `validate-completion`, `validate-security` and `validate-visual`, the documenter `document`; ponytail, researcher and codex are support runs under the key.
+- **Verdicts.** A validator's final message carries one `VERDICT: PASS|FAIL|NOTES` line, read as the kit's own gate reads it (outside code fences, exactly one). FAIL bounces the task to build; visual NOTES draws as advisory, never blocking; a missing or malformed verdict draws `verdict ?` and changes nothing.
+- **Rounds.** `r3` is the path's own `a3` (the ledger's numbering); without one, `~2` counts this session's build dispatches for the key.
+- A `marvin:*` brief with no parseable run path shows as **unlinked** under its tier and changes no task.
+
+**Marvin sessions.** A session is a Marvin session when the repo root's `.marvin/agents/briefing.md` names the per-session run folder (`.marvin/runs/<session>/`), the same gate marvin's run-state hooks apply. Anywhere else the mod is a generic subagent panel: no gates, and no band until something calls `progress`.
+
 ## Tools it adds
 
-- `mcp__marvin-progress__progress`: the orchestrator reports the plan, phase and accepted tasks. Only the main session can: a call from a subagent is ignored.
+- `mcp__marvin-progress__progress`: the flow model above.
 - `mcp__marvin-progress__step`: a worker reports its own steps (`done`, `total`, `note`). A worker that does not report shows its context fill in grey instead. The tool is listed up front rather than behind ToolSearch.
 
 Cost is a rough estimate from token counts, not a bill. Prices come from the `pricing` table of the companion `token-telemetry` plugin (`$TOKEN_TELEMETRY_DB`, else `~/.claude/telemetry/usage.db`): per model the longest matching prefix, the row with the latest `effective_from` not in the future, cache writes at the 1-hour rate when the row has one. The table is read once a day (cached in the mod's store) and never blocks the session start; until it is read, or when it is missing or busy, the built-in table in `hooks/pricing.ts` is used. The pane says which prices it used next to the total: `est. (rates 2026-11-20)`, `est. (seed rates)` or `est. (built-in rates)`. A model the table has no row for is priced from the built-in table. Haiku 5.5 requests with a prompt over 100,000 tokens (input + cache reads + cache writes) pay the long-prompt rates (0.5 / 2.5 / 0.05 / 1 USD per million) on both paths.
@@ -19,7 +31,7 @@ Cost is a rough estimate from token counts, not a bill. Prices come from the `pr
 
 `language`: `auto` (default), `en`, `ru` or `he`. `auto` follows Claude Code's `language` setting, then the system locale, and falls back to English. Set it in `/config`.
 
-`autoOpen`: `marvin` (default) or `any`. With `marvin` the panel opens by itself when a Marvin worker starts or a plan is reported. With `any` it also opens, once per session, when any other subagent starts.
+`autoOpen`: `marvin` (default) or `any`. With `marvin` the panel opens by itself, once per flow, when a `marvin:*` worker starts in a Marvin session or a plan is reported. With `any` it also opens, once per session, when any other subagent starts.
 
 ## Install
 

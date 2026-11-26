@@ -1,20 +1,41 @@
-export type Phase = 'plan' | 'design' | 'delegate' | 'review' | 'close'
+/** A persona's lifecycle gate, as marvin's contract declares it (`Gate` in marvin's types; a contract file imports nothing). */
+export type Gate = 'build' | 'validate-completion' | 'validate-security' | 'validate-visual' | 'document'
 
+/** One task of the epic as the orchestrator plans it; `persona` is the planned build persona (`marvin:developer-micro`). */
 export type PlannedTask = {
+  key: string
   title: string
-  tier: string
-  after: number[]
+  size?: 'xs' | 's' | 'm' | 'l' | 'xl'
+  persona?: string
+  after: string[]
 }
 
+/** The milestone and epic the orchestrator reports through `progress`; gates come from the runs, never from here. */
 export type Flow = {
-  title: string
-  total: number
-  done: number
-  running: number
-  phase: Phase
-  isFinished: boolean
+  milestone?: string
+  epic?: string
   tasks: PlannedTask[]
+  /** Keys reported closed, each once; `done` is their count. */
+  closed: string[]
+  done: number
+  isFinished: boolean
 }
+
+/** Where a task stands, derived from its runs: the gate, the round (the path's `a<n>`, else a session-local count) and the status. */
+export type TaskState = {
+  key: string
+  gate: Gate
+  round: number
+  rung?: string
+  attempt?: number
+  status: 'running' | 'passed' | 'failed' | 'closed'
+}
+
+/** A run's own write path, split: issue key (or `adhoc`), bare persona, optional rung, attempt and slice. */
+export type RunLink = { key: string; persona: string; rung?: string; attempt?: number; slice?: string }
+
+/** A validator's reserved final line; `?` when it was missing or malformed. */
+export type Verdict = 'PASS' | 'FAIL' | 'NOTES' | '?'
 
 export type AgentStatus = 'running' | 'done' | 'failed'
 
@@ -34,6 +55,16 @@ export type AgentRun = {
   costUsd: number
   steps: number
   round: number
+  /** The round is a count of this session's build dispatches, not the ledger's (drawn `~n`). */
+  isRoundLocal?: boolean
+  /** Marvin runs only: the brief's own run path, split; absent on an unlinked or non-Marvin run. */
+  link?: RunLink
+  /** The persona's gate when linked; null for a support run (ponytail, researcher, codex). */
+  gate?: Gate | null
+  /** A `marvin:*` run in a Marvin session whose brief carried no parseable own path. */
+  isUnlinked?: boolean
+  /** A validator's `VERDICT:` line once its turn completed. */
+  verdict?: Verdict
   /** Self-reported by the worker through the `step` tool. */
   stepDone?: number
   stepTotal?: number
@@ -59,7 +90,12 @@ export type Panel = {
   isCompact: boolean
   isDoneCollapsed: boolean
   autoOpenedFor: string
+  /** The band's ✕ hides it until the next `progress` call or Marvin dispatch. */
+  isBandDismissed: boolean
 }
+
+/** Whether the session is one Marvin's run-state hooks serve (`null` until checked). */
+export type Session = { isMarvin: boolean | null }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -69,6 +105,9 @@ declare module 'claude-code' {
       panel: Panel
       now: number
       pricing: Pricing
+      session: Session
+      /** `marvin:*` Agent calls between the tool call and the spawn (the band's safety net). */
+      inflight: number
     }
   }
 }
