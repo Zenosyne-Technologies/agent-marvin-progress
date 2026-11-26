@@ -37,12 +37,14 @@ const boot = (on: On, answer: (argv: readonly string[]) => Answer | Promise<Answ
   on('agent.spawn', () => ({ model: 'claude-opus-4-8', agentId: 'a1' }))
   on('turn.complete', () => ({ text: '' }) as never)
   const calls: string[][] = []
+  const timeouts: (number | undefined)[] = []
   on('process.run', async (_$, e) => {
     calls.push([...e.argv])
+    timeouts.push(e.init?.timeoutMs)
     const r = await answer(e.argv)
     return { value: { exitCode: r.exitCode, stdout: r.stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  return { clock, calls }
+  return { clock, calls, timeouts }
 }
 
 const start = ($: Engine) => ($.session.start as (e: unknown) => Promise<unknown>)({ cwd: '/work', surface: null, isInteractive: false })
@@ -150,21 +152,19 @@ test('pricing: sqlite3 busy, python3 reads', async ($, on) => {
 })
 
 test('pricing: busy db falls back', async ($, on) => {
-  const { clock } = boot(on, async () => {
+  const { clock, timeouts } = boot(on, async () => {
     await clock.sleep(5000) // sqlite3 and python3 each hold for the read timeout
     return down
   })
-  let isStarted = false
-  const starting = start($).then(() => {
-    isStarted = true
-  })
+  await start($) // resolves with the mocked clock still at its start: it did not wait on the read
+  expect(clock.now()).toBe(NOW)
   await clock.settle()
-  await starting
-  expect(isStarted).toBe(true) // the session start did not wait on the read
+  expect(timeouts).toEqual([5000]) // sqlite3 is asked, 5 s, and holds
   await turn($, 'claude-opus-4-8', ONE_M)
   expect(await shows($, /≈\$30\.0 /)).toBe(true) // priced at once, from the built-in rates
   await clock.advance(5000)
   await clock.advance(5000)
+  expect(timeouts).toEqual([5000, 5000]) // python3 too
   expect(await shows($, new RegExp(BUILTIN_LABEL.replace(/[().]/g, '\\$&')))).toBe(true)
 })
 
@@ -198,6 +198,15 @@ test('pricing: a cache under another shape is not read', async ($, on) => {
   await start($)
   await clock.settle()
   expect(calls).toHaveLength(1)
+})
+
+test('pricing: a total with a built-in-priced run is labelled built-in', async ($, on) => {
+  const { clock } = boot(on, () => rowsOut([opus({ effective_from: sec('2026-11-20T00:00:00Z') })]))
+  await start($)
+  await clock.settle()
+  await turn($, 'claude-haiku-5-5', ONE_M) // the table has Opus rows only
+  expect(await shows($, new RegExp(BUILTIN_LABEL.replace(/[().]/g, '\\$&')))).toBe(true)
+  expect(await shows($, /est\. \(rates/)).toBe(false)
 })
 
 test('pricing: a model the table does not price is labelled built-in', async () => {

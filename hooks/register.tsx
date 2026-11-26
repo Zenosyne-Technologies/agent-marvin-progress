@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { AgentRun, Flow, Panel, Phase, PlannedTask, Pricing } from '../types'
-import { BUILTIN_LABEL, costOf, loadRates } from './pricing'
+import { BUILTIN_LABEL, costOf, loadRates, totalLabel } from './pricing'
 
 const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'marvin-progress', key: 'agents' } as const, [])
@@ -1030,7 +1030,8 @@ export const register: Register = (on, options) => {
     const finished = list.filter(a => a.status !== 'running').reverse()
     const planned = plannedOf(f, list)
     const t = totals(list, at)
-    const { label } = await read($, pricing)
+    const priced = await read($, pricing)
+    const label = totalLabel(list.filter(a => a.costUsd > 0).map(a => a.model), priced.rates, priced.label)
     // The pane's title says "Agents"; inside, only the flow's own name.
     const title = f && !f.isFinished ? f.title : ''
 

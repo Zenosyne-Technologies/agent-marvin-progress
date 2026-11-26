@@ -203,3 +203,8 @@ export const costOf = (model: string, u: Usage, isRequest: boolean, rates: reado
   const [i, o, r, w] = priceOf(model, prompt, rates)
   return ((u.input_tokens || 0) * i + (u.output_tokens || 0) * o + (u.cache_read_input_tokens || 0) * r + (u.cache_creation_input_tokens || 0) * w) / 1e6
 }
+
+// The label for a total over `models`: the table's when it prices every one of them,
+// else the built-in label, so a figure that includes a built-in-priced run never claims table rates.
+export const totalLabel = (models: readonly string[], rates: readonly Rate[], label: string): string =>
+  models.every(m => rateLabelFor(m, rates, label) === label) ? label : BUILTIN_LABEL
