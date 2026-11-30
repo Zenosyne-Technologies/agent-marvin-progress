@@ -1,0 +1,39 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  mod:
+    # The hooks module (hooks/register.tsx) is validated and tested by the Claude Code CLI itself,
+    # on pinned versions: 2.1.318 (the band as one chain) and 2.1.330 (the band as one row per
+    # plugin, ordered by AbovePromptList). Raise the newer pin only after the suite passes on it.
+    # A third, non-blocking `latest` leg is the canary that shows the next engine change early.
+    #
+    # The mod declares `dependencies: ["marvin"]`, but neither command needs marvin present:
+    # `plugin validate` checks this folder alone (it lists the marvin state the mod reads as
+    # "not checked" and does not resolve the dependency), and `plugin test` loads the mod with
+    # the inline stub plugins its tests declare (one is named `marvin`). So no marvin checkout.
+    # Verified with a clean clone and an empty HOME on 2.1.318 and 2.1.330.
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.canary == true }}
+    strategy:
+      fail-fast: false
+      matrix:
+        claude-code: ['2.1.318', '2.1.330']
+        include:
+          - claude-code: latest
+            canary: true
+    name: mod (Claude Code ${{ matrix.claude-code }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the Claude Code CLI
+        run: npm install -g @anthropic-ai/claude-code@${{ matrix.claude-code }}
+      - name: Validate the plugin and its hooks module
+        run: claude plugin validate .
+      - name: Run the mod tests
+        run: claude plugin test .

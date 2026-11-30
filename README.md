@@ -64,7 +64,7 @@ From the marketplace `Zenosyne-Technologies/emprove-marketplace`; restart Claude
 
 ## Contributing
 
-The kit literals the mod depends on live in two files: `hooks/kit-contract.ts` (marvin's `hooks/progress/contract.ts`, vendored verbatim: update it by copying, never by editing; `hooks/kit-contract.test.ts` holds the mod's derived values to it) and `hooks/kit-literals.ts` (the run-folder literal and the questions shape tag, each naming its kit owner). `claude plugin validate .` and `claude plugin test .` run as they are; the type check `tsc -p .` needs the engine-laid `.claude-plugin/types/` (gitignored), which a watched load writes: `CLAUDE_CODE_PLUGIN_DIR_WATCH=1 claude -p --plugin-dir <mod> --plugin-dir <marvin> "reply ok"`.
+The kit literals the mod depends on live in two files: `hooks/kit-contract.ts` (marvin's `hooks/progress/contract.ts`, vendored verbatim: update it by copying, never by editing; `hooks/kit-contract.test.ts` holds the mod's derived values to it) and `hooks/kit-literals.ts` (the run-folder literal and the questions shape tag, each naming its kit owner). `claude plugin validate .` and `claude plugin test .` run as they are, with no `marvin` installed (the tests stand marvin in with inline stubs). **CI** (`.github/workflows/ci.yml`) runs both on every push and pull request, on Claude Code 2.1.318 and 2.1.330 (blocking) and `latest` (a non-blocking canary); the type check `tsc -p .` needs the engine-laid `.claude-plugin/types/` (gitignored), which a watched load writes: `CLAUDE_CODE_PLUGIN_DIR_WATCH=1 claude -p --plugin-dir <mod> --plugin-dir <marvin> "reply ok"`.
 
 ## Fork origin
 
