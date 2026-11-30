@@ -11,14 +11,21 @@ import { activeTask, flowLabel, ratio, taskLabel, taskStates, totalOf } from './
 import { FLEET_DEFAULT, PANEL_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, togglePane, tr } from './state'
 
 // The band above the prompt, shared with marvin's open-questions sidebar
-// (progress-panel.md, "Shared band"): ONE row, this mod's segment first, then
-// `await next(e)`, the row of whatever sits beneath in the chain (marvin's questions
-// segment in a Marvin session). Claude Code's own placeholder ({ type: 'engine' }) is
-// dropped, never nested: the desktop drops a band that nests it. Nothing to show means
-// `next(e)` comes back unchanged. The segment beneath is never cut: only this one
-// shrinks, dropping the epic title, then the milestone, then the bar's label. In a fleet
-// master the segment also carries `Fleet N epics · done/total · ⚑n blocked` (its press opens
-// the fleet pane), still before the questions segment beneath.
+// (progress-panel.md, "Shared band"): this mod's segment first, marvin's questions
+// segment last. How the band is shared depends on the engine:
+// - Up to 2.1.318 the band is ONE chain and ONE row: this mod's segment first, then
+//   `await next(e)`, the row of whatever sits beneath in the chain (marvin's questions
+//   segment in a Marvin session). The segment beneath is never cut: only this one shrinks,
+//   dropping the epic title, then the milestone, then the bar's label.
+// - From 2.1.330 `AbovePrompt` is asked once per plugin (`e.plugin`, a default matcher key)
+//   and `AbovePromptList` stacks the rows in chain order: `next(e)` here is only the
+//   bottom of this mod's own row, and the questions segment is a row of its own that
+//   nothing cuts. `registerBandOrder` keeps this mod's row above marvin's whichever way
+//   the chain seats the two (`progressFirst`).
+// Claude Code's own placeholder ({ type: 'engine' }) is dropped, never nested: the desktop
+// drops a band that nests it. Nothing to show means `next(e)` comes back unchanged. In a
+// fleet master the segment also carries `Fleet N epics · done/total · ⚑n blocked` (its press
+// opens the fleet pane), still before the questions segment.
 
 const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'marvin-progress', key: 'agents' } as const, [])
@@ -200,6 +207,38 @@ export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: b
     isWorking: list.some(a => a.status === 'running'),
     avatar: bandAvatar(list),
   }
+}
+
+/** One row of the 2.1.330+ band as `AbovePromptList` hands it: whose it is (and its tree, carried as given). */
+export type BandRow = { readonly plugin: string }
+
+/**
+ * The rows with this mod's moved to just above marvin's when the chain seated it below;
+ * the very array when it is already above, or either row is missing. Nothing else moves,
+ * and each row is the one handed in (the engine compares them by value).
+ */
+export const progressFirst = <R extends BandRow>(rows: readonly R[]): readonly R[] => {
+  const mine = rows.findIndex(r => r.plugin === 'marvin-progress')
+  const kit = rows.findIndex(r => r.plugin === 'marvin')
+  if (mine < 0 || kit < 0 || mine < kit) return rows
+  const out = rows.filter((_, i) => i !== mine)
+  out.splice(kit, 0, rows[mine]!)
+  return out
+}
+
+type ListEvent = { props: { rows: readonly BandRow[] } }
+type ListHook = (event: 'ui.render', matcher: { component: 'AbovePromptList' }, hook: ($: unknown, e: ListEvent, next: (e: ListEvent) => unknown) => unknown) => unknown
+
+/**
+ * 2.1.330+: the band's rows in the shared order, progress above questions. An engine
+ * before `AbovePromptList` never raises it (its one-row chain orders the segments
+ * itself), so the hook is typed by hand: the 2.1.318 typings do not name the component.
+ */
+export function registerBandOrder(on: On): void {
+  ;(on as unknown as ListHook)('ui.render', { component: 'AbovePromptList' }, ($, e, next) => {
+    const rows = Array.isArray(e?.props?.rows) ? progressFirst(e.props.rows) : undefined
+    return next(rows === undefined || rows === e.props.rows ? e : { ...e, props: { ...e.props, rows } })
+  })
 }
 
 export function registerBand(on: On): void {

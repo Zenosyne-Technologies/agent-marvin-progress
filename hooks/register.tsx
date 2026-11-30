@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { AgentRun, Pricing, RunLink } from '../types'
-import { registerBand } from './band'
+import { registerBand, registerBandOrder } from './band'
 import { registerFleetPane } from './fleet/pane'
 import { startReader } from './fleet/reader'
 import { noteMainEnd, noteMainStep, registerMainLoop } from './fleet/mainloop'
@@ -355,4 +355,5 @@ export const register: Register = (on, options) => {
   registerPane(on)
   registerFleetPane(on)
   registerBand(on)
+  registerBandOrder(on)
 }

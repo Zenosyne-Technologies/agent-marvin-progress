@@ -137,7 +137,7 @@ test('non-marvin session', async ($, on) => {
   for (const surface of SURFACES) {
     // No band: the bottom's own node comes back unchanged.
     const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND } as never)
-    expect(await ui.drawn()).toEqual({ type: 'engine', ref: 0 })
+    expect(await ui.drawn()).toMatchObject({ type: 'engine' })
     await ui.unmount()
     // The generic panel: the run is listed, not grouped under a key or a gate strip.
     const pane = await drawn($, surface, PANE)

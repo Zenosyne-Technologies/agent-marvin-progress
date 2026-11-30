@@ -142,7 +142,7 @@ test('fleet: permission flag clears per call', async ($, on) => {
   expect((await status()).blocked).toBe('permission: Bash')
   // Bash runs (its run-in-background pill draws under it): answered, long before it ends.
   const pill = await $.ui.mount({ plugin: 'marvin-progress', surface: 'terminal', component: 'ToolProgress', props: { tool_use_id: 't1', kind: 'background_hint', hint: '(ctrl+b to run in background)' } } as never)
-  expect(await pill.drawn()).toEqual({ type: 'engine', ref: 0 }) // drawn as it was
+  expect(await pill.drawn()).toMatchObject({ type: 'engine' }) // drawn as it was (2.1.330 numbers the ref itself)
   await pill.unmount()
   expect(await status()).toMatchObject({ state: 'idle' })
 })
