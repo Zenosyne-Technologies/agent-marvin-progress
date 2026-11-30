@@ -20,8 +20,9 @@ import { FLEET_DEFAULT, PANEL_DEFAULT, currentRegistry, isRtl, refreshRegistry, 
 // - From 2.1.330 `AbovePrompt` is asked once per plugin (`e.plugin`, a default matcher key)
 //   and `AbovePromptList` stacks the rows in chain order: `next(e)` here is only the
 //   bottom of this mod's own row, and the questions segment is a row of its own that
-//   nothing cuts. `registerBandOrder` keeps this mod's row above marvin's whichever way
-//   the chain seats the two (`progressFirst`).
+//   nothing cuts. `registerBandOrder` moves this mod's row to the top (`progressFirst`)
+//   and marvin's own list hook moves the questions row to the bottom, so the band reads
+//   progress, any other plugin's rows, then questions, whichever way the chain seats them.
 // Claude Code's own placeholder ({ type: 'engine' }) is dropped, never nested: the desktop
 // drops a band that nests it. Nothing to show means `next(e)` comes back unchanged. In a
 // fleet master the segment also carries `Fleet N epics · done/total · ⚑n blocked` (its press
@@ -212,25 +213,28 @@ export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: b
 /** One row of the 2.1.330+ band as `AbovePromptList` hands it: whose it is (and its tree, carried as given). */
 export type BandRow = { readonly plugin: string }
 
+/** Whether a band row is this mod's: its bare name, or the name with an `@<marketplace>`. */
+export const isOwnRow = (plugin: string): boolean => plugin === 'marvin-progress' || plugin.startsWith('marvin-progress@')
+
 /**
- * The rows with this mod's moved to just above marvin's when the chain seated it below;
- * the very array when it is already above, or either row is missing. Nothing else moves,
- * and each row is the one handed in (the engine compares them by value).
+ * The rows with this mod's moved to the top, every other row kept in the order it came;
+ * the very array when this mod's row is already first, or absent. Each row is the one
+ * handed in (the engine compares them by value). It never needs to find marvin's row:
+ * marvin's own `AbovePromptList` hook moves that row to the end, and "mine first" and
+ * "marvin's last" give progress, the others, then questions in whichever order the two
+ * hooks run.
  */
 export const progressFirst = <R extends BandRow>(rows: readonly R[]): readonly R[] => {
-  const mine = rows.findIndex(r => r.plugin === 'marvin-progress')
-  const kit = rows.findIndex(r => r.plugin === 'marvin')
-  if (mine < 0 || kit < 0 || mine < kit) return rows
-  const out = rows.filter((_, i) => i !== mine)
-  out.splice(kit, 0, rows[mine]!)
-  return out
+  const mine = rows.filter(r => isOwnRow(r.plugin))
+  if (mine.length === 0 || rows.slice(0, mine.length).every(r => isOwnRow(r.plugin))) return rows
+  return [...mine, ...rows.filter(r => !isOwnRow(r.plugin))]
 }
 
 type ListEvent = { props: { rows: readonly BandRow[] } }
 type ListHook = (event: 'ui.render', matcher: { component: 'AbovePromptList' }, hook: ($: unknown, e: ListEvent, next: (e: ListEvent) => unknown) => unknown) => unknown
 
 /**
- * 2.1.330+: the band's rows in the shared order, progress above questions. An engine
+ * 2.1.330+: this mod's row first in the band, whatever else it holds. An engine
  * before `AbovePromptList` never raises it (its one-row chain orders the segments
  * itself), so the hook is typed by hand: the 2.1.318 typings do not name the component.
  */

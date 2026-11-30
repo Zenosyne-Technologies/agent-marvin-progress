@@ -207,14 +207,19 @@ test('band: shared order, no questions open', { plugins: [questionsNone] }, asyn
   }
 })
 
-// The 2.1.330+ list order, alone: this mod's row moves to just above marvin's, nothing else
-// moves, the rows are the ones handed in, and an order already right is the very array.
+// The 2.1.330+ list order, alone: this mod's row moves to the top, nothing else moves,
+// the rows are the ones handed in, and an order already right is the very array.
 test('band: progressFirst', () => {
   const [p, m, x, y] = [{ plugin: 'marvin-progress' }, { plugin: 'marvin' }, { plugin: 'x' }, { plugin: 'y' }]
   const out = progressFirst([x, m, y, p])
-  expect(out).toEqual([x, p, m, y])
-  expect(out[1]).toBe(p)
-  for (const rows of [[p, m], [x, p, y, m], [m, x], [p, x], []]) expect(progressFirst(rows)).toBe(rows)
+  expect(out).toEqual([p, x, m, y])
+  expect(out[0]).toBe(p)
+  expect(out[2]).toBe(m)
+  expect(progressFirst([m, p])).toEqual([p, m])
+  // Installed from a marketplace the row is `marvin-progress@<marketplace>`; marvin's is never this mod's.
+  const pm = { plugin: 'marvin-progress@emprove' }
+  expect(progressFirst([{ plugin: 'marvin@emprove' }, x, pm])).toEqual([pm, { plugin: 'marvin@emprove' }, x])
+  for (const rows of [[p, m], [p, x, y, m], [m, x], [x, y], [p], [pm, m], []]) expect(progressFirst(rows)).toBe(rows)
 })
 
 test('band: the list hook hands on the reordered rows, and the event untouched when nothing moves', async () => {
@@ -225,11 +230,174 @@ test('band: the list hook hands on the reordered rows, and the event untouched w
   registerBandOrder(on)
   const seen: unknown[] = []
   const next = (e: unknown) => (seen.push(e), 'drawn')
-  const rows = [{ plugin: 'marvin', tree: {} }, { plugin: 'marvin-progress', tree: {} }]
+  const rows = [{ plugin: 'other', tree: {} }, { plugin: 'marvin', tree: {} }, { plugin: 'marvin-progress', tree: {} }]
   const e = { component: 'AbovePromptList', props: { rows, maxRows: 10 } }
   expect(await hook?.({}, e, next)).toBe('drawn')
-  expect(seen[0]).toEqual({ component: 'AbovePromptList', props: { rows: [rows[1], rows[0]], maxRows: 10 } })
-  const kept = { component: 'AbovePromptList', props: { rows: [rows[1]!, rows[0]!] } }
+  expect(seen[0]).toEqual({ component: 'AbovePromptList', props: { rows: [rows[2], rows[0], rows[1]], maxRows: 10 } })
+  const kept = { component: 'AbovePromptList', props: { rows: [rows[2]!, rows[0]!, rows[1]!] } }
   await hook?.({}, kept, next)
   expect(seen[1]).toBe(kept)
 })
+
+// ---------------------------------------------------------------------------
+// Composition with marvin as it ships (v0.45.1) and a third plugin: the band reads progress,
+// the other plugin's row, then questions, on both engines and whatever order the two
+// `AbovePromptList` hooks run in. marvin's seat sets that order: seated above this mod its
+// list hook runs first, below it second, beside it (the same tier) either way.
+
+// marvin's band as v0.45.1 ships it: a copy of hooks/questions/band.tsx at
+// agent-operating-kit f299bfa (bandText, isOwnRow, questionsLast and both hooks), with
+// `pendingCount` fixed at 2 and the pane's opener left out. An inline plugin is loaded on
+// its own source, so the helpers live inside `register` and each variant is written out whole.
+const marvinV0451 = {
+  name: 'marvin',
+  tier: 'append',
+  register(on: On) {
+    type BandRow = { plugin: string }
+    const bandText = (n: number) => `❓ ${n} open ${n === 1 ? 'question' : 'questions'}`
+    const isOwnRow = (rowPlugin: string, plugin: string): boolean => rowPlugin === plugin || rowPlugin.startsWith(`${plugin}@`)
+    const questionsLast = <R extends BandRow>(rows: readonly R[], plugin: string): R[] => [
+      ...rows.filter(r => !isOwnRow(r.plugin, plugin)),
+      ...rows.filter(r => isOwnRow(r.plugin, plugin)),
+    ]
+    on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+      const n: number = 2 // pendingCount($) in v0.45.1
+      if (n === 0 || e.props.hasSurvey) return next(e)
+      const beneath = await next(e)
+      const { Box, Button } = $.ui.resolve(e)
+      return (
+        <Box flexDirection="column">
+          {beneath}
+          <Button key="questions-band" plain onPress={() => undefined}>
+            {bandText(n)}
+          </Button>
+        </Box>
+      )
+    })
+    type ListInput = { props?: { rows?: readonly BandRow[] } }
+    on('ui.render', { component: 'AbovePromptList' } as never, (($: any, e: ListInput, next: (e: ListInput) => unknown) => {
+      const rows = e?.props?.rows
+      const plugin: string = $.plugin.name
+      if (!Array.isArray(rows) || !rows.some(r => isOwnRow(r.plugin, plugin))) return next(e)
+      return next({ ...e, props: { ...e.props, rows: questionsLast(rows, plugin) } })
+    }) as never)
+  },
+} as const
+
+// The same band without its `AbovePromptList` hook: this mod alone must still put its row first.
+const marvinNoList = {
+  name: 'marvin',
+  tier: 'append',
+  register(on: On) {
+    on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+      if (e.props.hasSurvey) return next(e)
+      const beneath = await next(e)
+      const { Box, Button } = $.ui.resolve(e)
+      return (
+        <Box flexDirection="column">
+          {beneath}
+          <Button key="questions-band" plain onPress={() => undefined}>
+            ❓ 2 open questions
+          </Button>
+        </Box>
+      )
+    })
+  },
+} as const
+
+// A third plugin with a row of its own: its text, then whatever is beneath it in a
+// 2.1.318 chain (Claude Code's own node dropped).
+const OTHER = 'other plugin row'
+const otherBelow = {
+  name: 'other',
+  tier: 'append',
+  register(on: On) {
+    on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+      const drawn = await next(e)
+      const beneath = drawn && typeof drawn === 'object' && (drawn as { type?: string }).type !== 'engine' ? drawn : null
+      const { Box, Text } = $.ui.resolve(e)
+      return (
+        <Box flexDirection="row">
+          <Text key="other-row">other plugin row</Text>
+          {beneath}
+        </Box>
+      )
+    })
+  },
+} as const
+const otherAbove = { ...otherBelow, tier: 'prepend' } as const
+
+const SEATS = ['prepend', 'append', 'user'] as const
+
+// The two list hooks composed in both orders, over every arrangement of the rows: this mod's
+// "mine first" and marvin's "mine last" (questionsLast above) always give progress, the
+// others in the order they came, then questions.
+test('band: progressFirst and marvin v0.45.1 questionsLast agree in either order', () => {
+  type BandRow = { plugin: string }
+  const isKitRow = (r: BandRow): boolean => r.plugin === 'marvin' || r.plugin.startsWith('marvin@')
+  const questionsLast = <R extends BandRow>(rows: readonly R[]): R[] => [...rows.filter(r => !isKitRow(r)), ...rows.filter(r => isKitRow(r))]
+  const perms = <T,>(xs: T[]): T[][] => (xs.length <= 1 ? [xs] : xs.flatMap((x, i) => perms([...xs.slice(0, i), ...xs.slice(i + 1)]).map(p => [x, ...p])))
+  for (const [mine, kit] of [['marvin-progress', 'marvin'], ['marvin-progress@emprove', 'marvin@emprove']]) {
+    const [p, m, a, b] = [{ plugin: mine! }, { plugin: kit! }, { plugin: 'a' }, { plugin: 'b' }]
+    for (const rows of perms([p, m, a, b])) {
+      const others = rows.filter(r => r === a || r === b)
+      for (const out of [questionsLast(progressFirst(rows)), progressFirst(questionsLast(rows))]) expect(out).toEqual([p, ...others, m])
+    }
+  }
+})
+
+/** Progress, then `other`, then questions: as stacked rows (2.1.330+), or as one shared row (2.1.318). */
+const expectProductOrder = (tree: El, opts: { isQuestionsLast: boolean; isOtherSecond: boolean }): void => {
+  const text = flat(tree)
+  const [p, o, q] = [text.indexOf('Milestone Nine'), text.indexOf(OTHER), text.indexOf('❓ 2 open questions')]
+  expect(p).toBeGreaterThan(-1)
+  expect(o).toBeGreaterThan(-1)
+  expect(q).toBeGreaterThan(-1)
+  const rows = stacked(tree)
+  if (rows) {
+    const order = rows.map(r => r.plugin)
+    expect(order[0]).toBe('marvin-progress')
+    if (opts.isQuestionsLast) expect(order).toEqual(['marvin-progress', 'other', 'marvin'])
+    expect(flat(rows[0]!.tree)).not.toContain('❓')
+    expect(flat(rows[0]!.tree)).not.toContain(OTHER)
+    expect(flat(rows.find(r => r.plugin === 'marvin')!.tree).trim()).toBe('❓ 2 open questions')
+  } else {
+    if (opts.isOtherSecond) expect(p).toBeLessThan(o)
+    expect(p).toBeLessThan(q)
+    if (opts.isQuestionsLast) expect(o).toBeLessThan(q)
+    expect(text.trimEnd().endsWith('❓ 2 open questions')).toBe(opts.isQuestionsLast)
+    // Claude Code's own node is dropped, never nested.
+    expect(hasEngine(tree)).toBe(false)
+  }
+}
+
+for (const seat of SEATS) {
+  test(`band: progress, other, questions with marvin v0.45.1 seated ${seat}`, { plugins: [{ ...marvinV0451, tier: seat }, otherBelow] }, async ($, on) => {
+    await session($, on)
+    await report($)
+    for (const surface of SURFACES) expectProductOrder(await mount($, surface, 160), { isQuestionsLast: true, isOtherSecond: true })
+  })
+  // The other plugin seated above this mod comes before it in the 2.1.330+ list, so only this
+  // mod's list hook puts progress first there; on 2.1.318 a plugin seated above draws its own
+  // row before the chain beneath, which no hook beneath it can change.
+  test(`band: progress first over a plugin seated above, marvin v0.45.1 seated ${seat}`, { plugins: [{ ...marvinV0451, tier: seat }, otherAbove] }, async ($, on) => {
+    await session($, on)
+    await report($)
+    for (const surface of SURFACES) {
+      const tree = await mount($, surface, 160)
+      if (stacked(tree)) expectProductOrder(tree, { isQuestionsLast: true, isOtherSecond: true })
+      else expect(flat(tree).indexOf('Milestone Nine')).toBeLessThan(flat(tree).indexOf('❓ 2 open questions'))
+    }
+  })
+  // Without marvin's list hook, this mod alone still puts its own row first.
+  test(`band: progress first without marvin's list hook, marvin seated ${seat}`, { plugins: [{ ...marvinNoList, tier: seat }, otherAbove] }, async ($, on) => {
+    await session($, on)
+    await report($)
+    for (const surface of SURFACES) {
+      const tree = await mount($, surface, 160)
+      const rows = stacked(tree)
+      if (rows) expect(rows[0]!.plugin).toBe('marvin-progress')
+      else expect(flat(tree).indexOf('Milestone Nine')).toBeLessThan(flat(tree).indexOf('❓ 2 open questions'))
+    }
+  })
+}
