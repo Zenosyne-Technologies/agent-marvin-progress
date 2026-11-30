@@ -1,4 +1,4 @@
-// Vendored verbatim from marvin's hooks/progress/contract.ts (kit commit d763321eab600fcc48442bbf7d8af1c4c36093be); update by copying, never by editing.
+// Vendored verbatim from marvin's hooks/progress/contract.ts (kit commit 94aa8e495e5def7742eb3f006b076c8a8c853e4c); update by copying, never by editing.
 // Everything below this header is that file byte for byte (kit-contract.test.ts holds the mod's derived values to it).
 
 // The progress-panel contract: pure data, no `$`, exports only. The kit side of the seam with the optional
@@ -65,5 +65,7 @@ export const MOTIONS: readonly string[] = ['walk', 'turn', 'tap', 'run', 'sweep'
 export const STEP_TEXT =
   'Progress reporting: before other work, call `mcp__marvin-progress__step` with `total` (your plan in 3-8 steps) and `done: 0`; call it again with `done` and a few-word `note` as each step finishes. It only draws a progress bar and is never part of your final message.'
 
-// One row above the prompt: progress draws [mine][next], the open-questions sidebar [next][mine].
+// Band order, true on both Claude Code band models. 2.1.318: one shared chain, one row; progress
+// draws [mine][next], the open-questions sidebar [next][mine]. 2.1.330+: one row per plugin in an
+// `AbovePromptList`; progress's list hook moves its row first, marvin's moves its row last.
 export const BAND_ORDER = { progress: 'first', questions: 'last' } as const
