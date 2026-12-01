@@ -4,7 +4,7 @@ import type { Elements, EngineInterface, RenderChildren } from 'claude-code'
 import type { AgentRun, Flow, Panel } from '../types'
 import { tierColor } from './avatar'
 import { LINE_H, ctxBar, ctxOf, elapsed, fmtCost, fmtTime, fmtTokens, progressOf, runModel, xml } from './draw'
-import { personaName } from './pane-svg'
+import { personaName, stepText } from './pane-svg'
 import { PANEL_DEFAULT, isRtl, tierOfRun, tr } from './state'
 
 // The detail card a press opens on a run. Only what the mod already knows about a run;
@@ -69,7 +69,7 @@ export function detailRows(a: AgentRun, f: Flow | null, at: number, rateLabel: s
   rows.push({ key: 'persona', label: d.persona, value: fullName(a), color })
   rows.push({ key: 'model', label: d.model, value: runModel(a) })
   const progress = progressOf(a)
-  const steps = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ` · ${a.stepNote}` : ''}` : d.noSteps
+  const steps = stepText(a) || d.noSteps
   rows.push({ key: 'steps', label: d.steps, value: steps, ...(progress === null ? {} : { bar: progress, color }) })
   const took = `${a.status === 'running' ? d.running : d.took} ${fmtTime(elapsed(a, at))}`
   rows.push({ key: 'time', label: d.time, value: `${d.started} ${fmtClock(a.startedAt)} · ${took}` })
