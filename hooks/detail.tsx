@@ -4,25 +4,20 @@ import type { Elements, EngineInterface, RenderChildren } from 'claude-code'
 import type { AgentRun, Flow, Panel } from '../types'
 import { tierColor } from './avatar'
 import { LINE_H, ctxBar, ctxOf, elapsed, fmtCost, fmtTime, fmtTokens, progressOf, runModel, xml } from './draw'
-import { PANEL_DEFAULT, isRtl, tierOfRun, tierWord, tr } from './state'
+import { personaName } from './pane-svg'
+import { PANEL_DEFAULT, isRtl, tierOfRun, tr } from './state'
 
-// What a card says beyond its row: the name a hover reveals over a crab, and the detail
-// card a press opens. Only what the mod already knows about a run; nothing from the brief
-// but its own run-report path (the spec keeps run-report contents and brief text out).
+// The detail card a press opens on a run. Only what the mod already knows about a run;
+// nothing from the brief but its own run-report path (the spec keeps run-report contents
+// and brief text out).
 
 const panel = atom({ plugin: 'marvin-progress', key: 'panel' } as const, PANEL_DEFAULT)
 
 /** The most detail cards kept open at once; the oldest closes first. */
 export const MAX_OPEN = 20
 
-/** The surfaces with a pointer, where a hover reveals a name; the terminal has none. */
-export const hasPointer = (surface: string): boolean => surface === 'desktop' || surface === 'mobile'
-
-/** `marvin:developer · heavy`: a persona and its tier; the tier left out where none is known (`other`). */
-export const personaName = (persona: string, tier: string): string => (tier === 'other' ? persona : `${persona} · ${tierWord(tier)}`)
-
-/** `marvin:validator-security · heavy`: what a hover over a run's crab says. */
-export const hoverName = (a: AgentRun): string => personaName(a.type, tierOfRun(a))
+/** `marvin:validator-security · heavy`: the card's full name for a run, the plugin prefix kept. */
+export const fullName = (a: AgentRun): string => personaName(a.type, tierOfRun(a))
 
 export const isOpenRun = (p: Panel, id: string): boolean => (p.openRuns ?? []).includes(id)
 
@@ -71,7 +66,7 @@ export function detailRows(a: AgentRun, f: Flow | null, at: number, rateLabel: s
   } else if (a.round > 1) {
     rows.push({ key: 'gate', label: d.gate, value: `${s.round} ${a.round}` })
   }
-  rows.push({ key: 'persona', label: d.persona, value: hoverName(a), color })
+  rows.push({ key: 'persona', label: d.persona, value: fullName(a), color })
   rows.push({ key: 'model', label: d.model, value: runModel(a) })
   const progress = progressOf(a)
   const steps = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ` · ${a.stepNote}` : ''}` : d.noSteps
@@ -96,23 +91,6 @@ export const detailHeight = (rows: readonly DetailRow[]): number => (rows.length
 type Ui = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button'>
 type SvgEl = Elements['desktop']['Svg']
 
-/**
- * The name a hover reveals over a crab: a chip in the crab's tier colour, drawn
- * `display: "none"` and absolutely placed, so showing it moves nothing. Its parent must
- * be a keyed Box (the hover scope). `left` is in cells from the parent's leading edge.
- */
-export function hoverTag(ui: Ui, text: string, color: string, left = 0, top = 0) {
-  const { Box, Text } = ui
-  const side = isRtl() ? { right: left } : { left }
-  return (
-    <Box position="absolute" top={top} {...side} display="none" hover={{ display: 'flex' }} backgroundColor={color} paddingX={1}>
-      <Text color="#ffffff" bold wrap="truncate-end">
-        {text}
-      </Text>
-    </Box>
-  )
-}
-
 const barSvg = (W: number, ratio: number, color: string): string => {
   const fill = Math.round(W * Math.max(0, Math.min(1, ratio)))
   const x = isRtl() ? W - fill : 0
@@ -135,7 +113,7 @@ export function detailCard(ui: Ui, a: AgentRun, rows: readonly DetailRow[], opts
       {opts.toggle ? (
         <Box key={`detail-head-${a.id}`} flexDirection={row} justifyContent="space-between" gap={1}>
           <Text bold wrap="truncate-end">
-            {hoverName(a)}
+            {fullName(a)}
           </Text>
           {opts.toggle}
         </Box>

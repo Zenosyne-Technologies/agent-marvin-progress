@@ -46,7 +46,7 @@ const STRINGS = {
     detail: {
       details: 'Details', hide: 'Hide', task: 'Task', dispatch: 'Dispatch', gate: 'Gate', persona: 'Persona', model: 'Model',
       steps: 'Steps', time: 'Time', spend: 'Spend', report: 'Report', started: 'started', running: 'running', took: 'took',
-      noSteps: 'not reported', support: 'support', orchestrator: 'Marvin orchestrator',
+      noSteps: 'not reported', support: 'support',
     },
     tier: { orchestrator: 'orchestrator', heavy: 'heavy', small: 'small', micro: 'micro', ladder: 'ladder', frontier: 'frontier', other: 'other' },
     effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
@@ -67,7 +67,7 @@ const STRINGS = {
     detail: {
       details: 'Подробнее', hide: 'Скрыть', task: 'Задача', dispatch: 'Запуск', gate: 'Гейт', persona: 'Персона', model: 'Модель',
       steps: 'Шаги', time: 'Время', spend: 'Расход', report: 'Отчёт', started: 'начат', running: 'идёт', took: 'длился',
-      noSteps: 'не сообщались', support: 'поддержка', orchestrator: 'оркестратор Marvin',
+      noSteps: 'не сообщались', support: 'поддержка',
     },
     tier: { orchestrator: 'оркестратор', heavy: 'тяжёлый', small: 'малый', micro: 'микро', ladder: 'лестница', frontier: 'фронтир', other: 'другой' },
     effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
@@ -88,7 +88,7 @@ const STRINGS = {
     detail: {
       details: 'פרטים', hide: 'הסתרה', task: 'משימה', dispatch: 'שיגור', gate: 'שער', persona: 'פרסונה', model: 'מודל',
       steps: 'צעדים', time: 'זמן', spend: 'הוצאה', report: 'דוח', started: 'התחיל', running: 'רץ', took: 'ארך',
-      noSteps: 'לא דווחו', support: 'תמיכה', orchestrator: 'המתזמר של Marvin',
+      noSteps: 'לא דווחו', support: 'תמיכה',
     },
     tier: { orchestrator: 'מתזמר', heavy: 'כבד', small: 'קטן', micro: 'זעיר', ladder: 'סולם', frontier: 'חזית', other: 'אחר' },
     effort: { low: 'נמוך', medium: 'בינוני', high: 'גבוה', xhigh: 'גבוה מאוד', max: 'מקסימלי' },

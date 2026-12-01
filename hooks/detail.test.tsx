@@ -3,15 +3,16 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import type { AgentRun } from '../types'
-import { MAX_OPEN, detailHeight, detailRows, fmtClock, hasPointer, isOpenRun } from './detail'
-import { LINE_H } from './draw'
+import { MAX_OPEN, detailHeight, detailRows, fmtClock, isOpenRun } from './detail'
+import { fitMeta, metaVariants, plannedHead, plannedVariants, tierHead, tierLineSvg } from './pane-svg'
+import { LINE_H, textWidth } from './draw'
 import { capRun } from './fleet/writer'
 import { FakeFs, NOW, ROOT, child, snap, world as fleetWorld } from './fleet/test-world'
 import { PANEL_DEFAULT } from './state'
 
-// Hover names and detail cards (AOS-367): a hover over a crab names its persona and tier
-// on the surfaces with a pointer; a press opens the run's card, with only what the mod
-// knows about the run. Nothing of the brief is kept but its run-report path.
+// Agent cards (AOS-367): every row's second line leads with its persona and tier, and a
+// press opens the run's card with only what the mod knows about the run. Nothing of the
+// brief is kept but its run-report path. No hover reveals a name (v0.2.1 dropped the chip).
 
 const PLUGIN = 'marvin-progress'
 const STEP = 'mcp__marvin-progress__step'
@@ -67,33 +68,72 @@ const reveals = (node: unknown): El[] => {
 }
 const revealText = (node: unknown): string[] => reveals(node).map(flat)
 
-test('detail: hover names', async ($, on) => {
+test('detail: no hover chips', async ($, on) => {
+  world(on)
+  await validator($)
+  for (const surface of SURFACES) {
+    for (const at of [PANE, BAND]) {
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...at } as never)
+      // The only thing a hover reveals is the desktop card's Details button.
+      expect(revealText(await ui.drawn()).filter(t => !t.includes('Details'))).toEqual([])
+      if (at === PANE) {
+        await ui.press({ key: 'compact' })
+        expect(revealText(await ui.drawn())).toEqual([])
+        await ui.press({ key: 'compact' })
+      }
+      await ui.unmount()
+    }
+  }
+})
+
+test('detail: persona line', async ($, on) => {
   world(on)
   await validator($)
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...PANE } as never)
-    const tags = revealText(await ui.drawn())
-    if (hasPointer(surface)) expect(tags.some(t => t.includes('marvin:validator-security · heavy'))).toBe(true)
-    else expect(tags).toEqual([]) // the terminal has no pointer: no reveals at all
+    const out = flat(await ui.drawn())
+    if (surface === 'desktop') {
+      // The persona leads the line in the tier's colour, the meta after it.
+      expect(out).toMatch(/<tspan fill="#[0-9A-Fa-f]{6}">validator-security · heavy<\/tspan><tspan class="s">  ·  Opus 5\.5  ·  r2/)
+    } else {
+      expect(out).toContain('validator-security · heavy · Opus 5.5 · r2')
+    }
+    // The planned task's line names its persona too, never the `marvin:` prefix.
+    expect(out).not.toContain('marvin:validator-security · heavy')
     await ui.unmount()
-    const band = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND } as never)
-    const bandTags = revealText(await band.drawn())
-    if (surface === 'terminal') expect(bandTags).toEqual([])
-    else expect(bandTags.some(t => t.includes('marvin:validator-security · heavy'))).toBe(true)
-    await band.unmount()
   }
 })
 
-test('detail: compact crabs', async ($, on) => {
-  world(on)
-  await validator($)
-  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE } as never)
-  await ui.press({ key: 'compact' })
-  const tree = await ui.drawn()
-  // One tile a crab (the run, then the planned task's own), each naming its crab.
-  expect(await ui.find({ key: 'crab-a1' })).toBeDefined()
-  expect(revealText(tree).some(t => t.includes('marvin:validator-security · heavy'))).toBe(true)
-  await ui.unmount()
+test('detail: persona line narrows', async () => {
+  const run: AgentRun = { id: 'n1', type: 'marvin:validator-completion', description: '', model: 'claude-opus-5-5', effort: 'medium', status: 'running', startedAt: 0, contextTokens: 0, contextMax: 1, tokens: 0, costUsd: 0, steps: 0, round: 2, link: { key: 'AOS-1', persona: 'validator-completion' }, gate: 'validate-completion' }
+  expect(tierHead(run)).toBe('validator-completion · heavy')
+  expect(tierHead({ ...run, type: 'general-purpose', model: 'claude-opus-5-5' })).toBe('general-purpose · heavy')
+  expect(tierHead({ ...run, type: 'my-plugin:helper', model: 'x' })).toBe('my-plugin:helper') // another plugin keeps its prefix; no tier known
+  // Effort goes first, then the model; the round stays.
+  expect(metaVariants(run)).toEqual([['Opus 5.5 · medium', 'r2'], ['Opus 5.5', 'r2'], ['r2']])
+  expect(metaVariants({ ...run, effort: undefined })).toEqual([['Opus 5.5', 'r2'], ['r2']])
+  const pick = (room: number) => fitMeta(metaVariants(run), m => m.join(' · ').length <= room)
+  expect(pick(40)).toEqual(['Opus 5.5 · medium', 'r2'])
+  expect(pick(14)).toEqual(['Opus 5.5', 'r2'])
+  expect(pick(4)).toEqual(['r2'])
+  expect(pick(0)).toEqual(['r2']) // the barest, cut at its end by the caller
+  // The desktop line, its widths measured as it measures them: the head whole at every width.
+  const line = (textW: number) => tierLineSvg(500, textW, tierHead(run), metaVariants(run), '#123456', 'class="s"')
+  // Half a pixel over the exact sum, so float rounding never decides a boundary.
+  const need = (meta: string) => textWidth(tierHead(run), 11) + textWidth('  ·  ', 11) + textWidth(meta, 11) + 0.5
+  const full = need('Opus 5.5 · medium  ·  r2')
+  const noEffort = need('Opus 5.5  ·  r2')
+  for (const textW of [full, noEffort, need('r2'), 40]) expect(line(textW)).toContain('>validator-completion · heavy</tspan>')
+  expect(line(full)).toContain('Opus 5.5 · medium  ·  r2')
+  expect(line(full - 1)).toContain('Opus 5.5  ·  r2')
+  expect(line(full - 1)).not.toContain('medium')
+  expect(line(noEffort - 1)).not.toContain('Opus')
+  expect(line(noEffort - 1)).toContain('r2')
+  // A planned task: its persona leads, bare; no persona, the tier alone.
+  const task = { key: 'AOS-2', title: 'T', size: 'm' as const, persona: 'marvin:developer', after: ['AOS-1'] }
+  expect(plannedHead(task)).toBe('developer')
+  expect(plannedHead({ ...task, persona: undefined })).toBe('other')
+  expect(plannedVariants(task)).toEqual([['size m', 'after AOS-1']])
 })
 
 test('detail: press opens', async ($, on) => {
@@ -160,14 +200,12 @@ test('detail: fleet', async ($, on) => {
   await clock.settle()
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...FLEET } as never)
-    const crew = revealText(await ui.drawn())
-    // No marvin registry here, so the crew's tier is unknown and the chip names the persona alone.
-    if (hasPointer(surface)) expect(crew).toContain('marvin:developer')
-    else expect(crew).toEqual([])
+    expect(revealText(await ui.drawn())).toEqual([])
     await ui.press({ key: 'fleet-expand-AOS-1' })
     await ui.press({ key: 'fleet-detail-c1' })
     const open = flat(await ui.drawn())
     expect(open).toContain('build · r1')
+    expect(open).toContain('developer · heavy') // the child run's line names its persona
     expect(open).toContain('Build the parser')
     await ui.press({ key: 'fleet-detail-c1' })
     await ui.press({ key: 'fleet-expand-AOS-1' })

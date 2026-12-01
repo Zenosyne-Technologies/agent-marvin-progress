@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.1] — 2026-12-01
+
+### Changed
+- Every run's second line now leads with its persona and tier in the tier's colour, `validator-completion · heavy · Opus 5.5 · medium`, on every surface and in the fleet pane's child runs; planned tasks lead with their planned persona. A Marvin persona is shown bare, any other agent by its own type. A narrow row drops the effort first, then the model, never the persona or the tier.
+- The desktop's collapsed strip is one drawing again, as in 0.1.0.
+
+### Removed
+- The hover name chip (agents pane, band, fleet pane). It drew over the card's own lines; the persona is now on the card itself. The desktop card's `▸ Details` button still shows on hover.
+
 ## [0.2.0] — 2026-12-01
 
 ### Added
