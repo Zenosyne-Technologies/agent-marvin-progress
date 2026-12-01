@@ -31,7 +31,7 @@ export type Lang = 'en' | 'ru' | 'he'
 
 const STRINGS = {
   en: {
-    pane: 'Agents', cost: 'Cost', tokens: 'Tokens', time: 'Time', collapse: 'Collapse', expand: 'Expand',
+    pane: 'Agents', cost: 'Cost', costEst: 'Cost (est.)', tokens: 'Tokens', time: 'Time', collapse: 'Collapse', expand: 'Expand',
     running: 'Running', finished: 'Done', planned: 'Planned', empty: 'No subagents yet.', round: 'round',
     failed: 'error', after: 'after', tokensWord: 'tokens', agentsCount: 'agents', isRunning: 'running',
     isFinished: 'finished', isPlanned: 'planned', opened: 'Agents panel opened.', closed: 'Agents panel closed.',
@@ -52,7 +52,7 @@ const STRINGS = {
     effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
   },
   ru: {
-    pane: 'Агенты', cost: 'Стоимость', tokens: 'Токены', time: 'Время', collapse: 'Свернуть', expand: 'Развернуть',
+    pane: 'Агенты', cost: 'Стоимость', costEst: 'Стоимость (оценка)', tokens: 'Токены', time: 'Время', collapse: 'Свернуть', expand: 'Развернуть',
     running: 'Работают', finished: 'Готово', planned: 'Запланированы', empty: 'Субагентов пока нет.', round: 'раунд',
     failed: 'ошибка', after: 'после', tokensWord: 'токенов', agentsCount: 'агентов', isRunning: 'работает',
     isFinished: 'завершён', isPlanned: 'запланирована', opened: 'Панель агентов открыта.', closed: 'Панель агентов закрыта.',
@@ -73,7 +73,7 @@ const STRINGS = {
     effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
   },
   he: {
-    pane: 'סוכנים', cost: 'עלות', tokens: 'טוקנים', time: 'זמן', collapse: 'כיווץ', expand: 'הרחבה',
+    pane: 'סוכנים', cost: 'עלות', costEst: 'עלות (הערכה)', tokens: 'טוקנים', time: 'זמן', collapse: 'כיווץ', expand: 'הרחבה',
     running: 'פועלים', finished: 'הסתיימו', planned: 'מתוכננים', empty: 'עדיין אין סוכנים.', round: 'סבב',
     failed: 'שגיאה', after: 'אחרי', tokensWord: 'טוקנים', agentsCount: 'סוכנים', isRunning: 'פועל',
     isFinished: 'הסתיים', isPlanned: 'מתוכנן', opened: 'חלונית הסוכנים נפתחה.', closed: 'חלונית הסוכנים נסגרה.',

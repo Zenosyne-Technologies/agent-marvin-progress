@@ -6,7 +6,7 @@ import { LINE_H, STATUS_GLYPH, cells, ctxBar, ctxOf, elapsed, fmtCost, fmtTime, 
 import { tierColor } from './avatar'
 import { glyphOf } from './costumes'
 import { flowTitle, gateStrip } from './flow'
-import { agentSvg, avatarOfRun, compactSvg, fitMeta, headerSvg, metaVariants, nameOf, plannedAvatar, plannedHead, plannedSvg, plannedTier, plannedVariants, tierHead, totals } from './pane-svg'
+import { agentSvg, avatarOfRun, compactSvg, fitMeta, stepText, headerSvg, metaVariants, nameOf, plannedAvatar, plannedHead, plannedSvg, plannedTier, plannedVariants, tierHead, totals } from './pane-svg'
 import { detailCard, detailHeight, detailRows, isOpenRun, toggleRun } from './detail'
 import type { DetailRow } from './detail'
 import { totalLabel } from './pricing'
@@ -87,7 +87,8 @@ export function runRow(ui: Ink, a: AgentRun, at: number, barW: number, o: RowOpt
   const av = avatarOfRun(a)
   const ctx = ctxOf(a)
   const progress = progressOf(a)
-  const steps = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' ' + a.stepNote : ''} · ` : ''
+  const stepped = stepText(a, ' ')
+  const steps = stepped ? `${stepped} · ` : ''
   const sub = a.link || a.isUnlinked ? a.description : ''
   const statusColor = a.status === 'failed' ? 'red' : a.status === 'done' ? 'green' : color
   const toggle = o.onToggle
@@ -162,6 +163,8 @@ export function registerPane(on: On): void {
       <Box key="tools" flexDirection="row" gap={1}>
         {isMaster ? <Button key="marvin-view-fleet" label={s.fleet.pane} plain onPress={() => $.ui.open({ id: 'marvin-fleet', title: s.fleet.pane }).then(() => undefined)} /> : null}
         <Button key="compact" label={p.isCompact ? s.expand : s.collapse} plain onPress={() => update($, panel, prev => ({ ...prev, isCompact: !prev.isCompact }))} />
+        {/* The cost tile says only "Cost (est.)"; which rates priced it reads here. */}
+        {e.surface === 'desktop' && !p.isCompact ? <Text dimColor wrap="truncate-end">{label}</Text> : null}
       </Box>
     )
     const toggleDone = (
@@ -209,16 +212,19 @@ export function registerPane(on: On): void {
       const rowOf = (a: AgentRun, word: string) => {
         const key = `marvin-detail-${a.id}`
         const isOpen = isOpenRun(p, a.id)
-        return (
+        // Closed, the row hugs its drawing, so the hover's Details sits inside the card's frame
+        // (clear of the status mark at its trailing edge), not out at the pane's edge.
+        return isOpen ? (
           <Box key={`agent-${a.id}`} flexDirection="column">
             <Svg source={agentSvg(W, a, at)} alt={`${nameOf(a)}: ${modelName(a.model)}, ${word}`} width={W} height={66} />
-            {isOpen ? (
-              detailCard(ui, a, detailOf(a), { toggle: <Button key={key} label={`▾ ${s.detail.hide}`} plain onPress={toggleOf(a)} />, svg: Svg, width: W })
-            ) : (
-              <Box position="absolute" top={0} {...(isRtl() ? { left: 0 } : { right: 0 })} display="none" hover={{ display: 'flex' }}>
-                <Button key={key} label={`${isRtl() ? '◂' : '▸'} ${s.detail.details}`} plain onPress={toggleOf(a)} />
-              </Box>
-            )}
+            {detailCard(ui, a, detailOf(a), { toggle: <Button key={key} label={`▾ ${s.detail.hide}`} plain onPress={toggleOf(a)} />, svg: Svg, width: W })}
+          </Box>
+        ) : (
+          <Box key={`agent-${a.id}`} flexDirection="column" alignSelf={isRtl() ? 'flex-end' : 'flex-start'}>
+            <Svg source={agentSvg(W, a, at)} alt={`${nameOf(a)}: ${modelName(a.model)}, ${word}`} width={W} height={66} />
+            <Box position="absolute" top={0} {...(isRtl() ? { left: 2 } : { right: 2 })} display="none" hover={{ display: 'flex' }}>
+              <Button key={key} label={`${isRtl() ? '◂' : '▸'} ${s.detail.details}`} plain onPress={toggleOf(a)} />
+            </Box>
           </Box>
         )
       }
@@ -235,7 +241,7 @@ export function registerPane(on: On): void {
             <Svg key={`grid-${i}`} source={gridSvg(W, tileH)} alt="dotted grid" width={W} height={tileH} />
           ))}
           <Box flexDirection="column" position="absolute" top={0} left={0} right={0} alignItems={align}>
-            <Svg source={headerSvg(W, title, t, label)} alt={title ? `${title}: ${summary}` : summary} width={W} height={headerHeight(title)} />
+            <Svg source={headerSvg(W, title, t)} alt={title ? `${title}: ${summary}` : summary} width={W} height={headerHeight(title)} />
             {toggleCompact}
             {isEmpty && <Text dimColor>{s.empty}</Text>}
             {running.length > 0 && <Text dimColor>{`${s.running} · ${running.length}`}</Text>}

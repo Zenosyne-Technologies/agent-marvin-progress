@@ -39,6 +39,7 @@ function world(on: On): void {
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.render', () => ({ type: 'engine', ref: 0 }) as never)
   on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'a1' }))
+  on('turn.complete', ((_$: unknown, e: { answer: string }) => ({ text: e.answer })) as never)
 }
 
 // One security validator on AOS-12, two steps of four in, under a reported plan.
@@ -134,6 +135,40 @@ test('detail: persona line narrows', async () => {
   expect(plannedHead(task)).toBe('developer')
   expect(plannedHead({ ...task, persona: undefined })).toBe('other')
   expect(plannedVariants(task)).toEqual([['size m', 'after AOS-1']])
+})
+
+// The architect's live view of v0.2.0 (AOS-367): a finished run read `0/4` beside a full
+// bar, the Details button sat out past the card's frame, and the cost tile cut its label.
+test('detail: live view fixes', async ($, on) => {
+  world(on)
+  await validator($)
+  // Running: its title row is drawn, the count stands.
+  let ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE } as never)
+  let out = flat(await ui.drawn())
+  expect(out).toContain('font-weight="600">validator-security<tspan class="s" font-weight="400">  Security review</tspan>') // the card's title row, drawn and uncovered
+  expect(out).toContain('2/4 · checking inputs')
+  // The closed card hugs its drawing, so Details sits inside the frame, clear of the status mark.
+  const card = await ui.find({ key: 'agent-a1' })
+  expect(card?.props.alignSelf).toBe('flex-start')
+  expect(reveals(await ui.drawn())[0]?.props).toMatchObject({ position: 'absolute', top: 0, right: 2 })
+  // The cost tile names no rates; the rate label reads beside Collapse.
+  expect(out).toContain('Cost (est.)')
+  expect(out).not.toContain('Cost · est.')
+  expect(await ui.find({ type: 'Text', text: /^est\. \(/ })).toBeDefined()
+  await ui.unmount()
+  // Finished at 2/4 reported: a tick and the last note, never the stale count.
+  await ($.turn.complete as (e: unknown) => Promise<unknown>)({ agentId: 'a1', reason: 'answer', answer: 'VERDICT: PASS', durationMs: 1, isAborted: false, turnId: 'turn-a1' })
+  for (const surface of SURFACES) {
+    ui = await $.ui.mount({ plugin: PLUGIN, surface, ...PANE } as never)
+    out = flat(await ui.drawn())
+    expect(out).toContain('✓ checking inputs')
+    expect(out).not.toContain('2/4')
+    await ui.press({ key: 'marvin-detail-a1' })
+    expect(flat(await ui.drawn())).toContain('✓ checking inputs')
+    expect(flat(await ui.drawn())).not.toContain('2/4')
+    await ui.press({ key: 'marvin-detail-a1' })
+    await ui.unmount()
+  }
 })
 
 test('detail: press opens', async ($, on) => {

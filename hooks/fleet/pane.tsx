@@ -193,12 +193,12 @@ export function registerFleetPane(on: On): void {
                 const key = `fleet-detail-${a.id}`
                 const isOpen = isOpenRun(p, a.id)
                 return (
-                  <Box key={`fleet-run-${a.id}`} flexDirection="column">
+                  <Box key={`fleet-run-${a.id}`} flexDirection="column" {...(isOpen ? {} : { alignSelf: isRtl() ? ('flex-end' as const) : ('flex-start' as const) })}>
                     <Svg source={agentSvg(W, a, r.snapshot?.updated ?? 0)} alt={`${a.type}: ${a.status}`} width={W} height={66} />
                     {isOpen ? (
                       detailCard(ui, a, detailOf(r, a), { toggle: <Button key={key} label={`▾ ${s.detail.hide}`} plain onPress={() => toggleRun($, a.id)} />, svg: Svg, width: W })
                     ) : (
-                      <Box position="absolute" top={0} {...(isRtl() ? { left: 0 } : { right: 0 })} display="none" hover={{ display: 'flex' }}>
+                      <Box position="absolute" top={0} {...(isRtl() ? { left: 2 } : { right: 2 })} display="none" hover={{ display: 'flex' }}>
                         <Button key={key} label={`${isRtl() ? '◂' : '▸'} ${s.detail.details}`} plain onPress={() => toggleRun($, a.id)} />
                       </Box>
                     )}
