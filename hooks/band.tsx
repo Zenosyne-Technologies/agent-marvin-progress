@@ -6,6 +6,7 @@ import { resolveAvatar } from './avatar'
 import type { Avatar } from './avatar'
 import { CRAB_CSS, glyphOf } from './costumes'
 import { BAR_H, CELL, CRAB_BOX, CRAB_W, FONT, H, cells, crab, fitText, noise, textWidth, xml } from './draw'
+import { hoverName, hoverTag } from './detail'
 import { fleetLabel, openFleet } from './fleet/pane'
 import { activeTask, flowLabel, ratio, taskLabel, taskStates, totalOf } from './flow'
 import { FLEET_DEFAULT, PANEL_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, togglePane, tr } from './state'
@@ -290,10 +291,14 @@ export function registerBand(on: On): void {
       const px = Math.max(100, Math.min(1600, room * 8 - 72))
       const fit = options.find(o => svgNeed(m, o) <= px) ?? options.at(-1) ?? { title: '', label: '' }
       const alt = [fit.title, fit.label, m.active].filter(Boolean).join(', ')
+      // A hover over the segment names its crab: the newest running run, else the orchestrator.
+      const run = list.filter(a => a.status === 'running').at(-1)
+      const who = run ? hoverName(run) : tr().detail.orchestrator
       return (
         <Box flexDirection="row" alignItems="center">
           <Box key="marvin-segment" flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center" gap={1} flexShrink={1}>
             <Svg source={rowSvg(m, fit, px)} alt={alt || tr().marvin} width={px} height={H} />
+            {hoverTag(ui, who, m.avatar.color)}
             {crewButton}
             {fleetButton}
             {dismiss}
