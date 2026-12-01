@@ -72,14 +72,19 @@ export const splitName = (name: string, personas: readonly string[], rungs: read
  * (a prior builder's report a validator is told to read) are skipped; null when none is left.
  */
 export function parseRunPath(prompt: string, subagentType: string, personas: readonly string[], rungs: readonly string[]): RunRef | null {
+  return ownRunPath(prompt, subagentType, personas, rungs)?.link ?? null
+}
+
+/** As `parseRunPath`, with the path itself as the brief wrote it (a leading `./` dropped). */
+export function ownRunPath(prompt: string, subagentType: string, personas: readonly string[], rungs: readonly string[]): { link: RunRef; path: string } | null {
   if (!subagentType.startsWith('marvin:')) return null
   const own = bare(subagentType)
   // The agent's own name is always known, even to a stale list.
   const names = [...new Set([...personas.map(bare), own])]
   for (const m of prompt.matchAll(RUN_PATH)) {
-    const [, key = '', name = ''] = m
+    const [whole, key = '', name = ''] = m
     const split = splitName(name, names, rungs)
-    if (split && split.persona === own) return { key, ...split }
+    if (split && split.persona === own) return { link: { key, ...split }, path: whole.replace(/^\.\//, '') }
   }
   return null
 }

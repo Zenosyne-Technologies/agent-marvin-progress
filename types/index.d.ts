@@ -69,6 +69,11 @@ export type AgentRun = {
   stepDone?: number
   stepTotal?: number
   stepNote?: string
+  /**
+   * The run's own report path as its brief names it (repo-relative, capped). Session-only:
+   * the fleet status file never carries it. No other text of the brief is kept.
+   */
+  reportPath?: string
 }
 
 // One row of token-telemetry's `pricing` table, USD per million tokens.
@@ -92,6 +97,8 @@ export type Panel = {
   autoOpenedFor: string
   /** The band's ✕ hides it until the next `progress` call or Marvin dispatch. */
   isBandDismissed: boolean
+  /** The runs whose detail card is open, by run id (absent in state written before v0.2.0). */
+  openRuns?: string[]
 }
 
 /** Whether the session is one Marvin's run-state hooks serve (`null` until checked). */

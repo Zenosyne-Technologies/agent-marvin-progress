@@ -12,7 +12,7 @@ import { mergeFlow } from './flow'
 import type { ProgressInput } from './flow'
 import { registerPane } from './pane'
 import { costOf, loadRates } from './pricing'
-import { gateOf, knownLists, parseRunPath } from './runpath'
+import { gateOf, knownLists, ownRunPath } from './runpath'
 import { PANEL_DEFAULT, PRICING_DEFAULT, autoOpen, detectLang, marvinSession, openPane, refreshRegistry, setLang, togglePane, tr } from './state'
 import { STEP_TOOL, stepCount, withStep } from './step'
 import { parseVerdict } from './verdict'
@@ -26,6 +26,8 @@ const inflight = atom({ plugin: 'marvin-progress', key: 'inflight' } as const, 0
 
 const TOOL = 'mcp__marvin-progress__progress'
 const isMarvinType = (type: string): boolean => /^marvin:/.test(type)
+// A run path is about 130 characters; anything past this is not one the kit writes.
+const REPORT_PATH_CAP = 300
 
 // The `progress` tool's description reaches the model; its when-to-call sentence is
 // progress-panel.md's ("The orchestrator's calls"), word for word.
@@ -239,10 +241,14 @@ export const register: Register = (on, options) => {
     const isMarvin = await marvinSession($)
     const isWorker = isMarvin && isMarvinType(e.subagentType)
     // The brief's own write path (approach A): read here, at spawn, from the prompt as briefed.
+    // Only the path is kept from the brief (for the detail card); never any other text of it.
     let link: RunLink | null = null
+    let reportPath: string | undefined
     if (isWorker) {
       const lists = knownLists(reg)
-      link = parseRunPath(e.prompt, e.subagentType, lists.personas, lists.rungs)
+      const own = ownRunPath(e.prompt, e.subagentType, lists.personas, lists.rungs)
+      link = own?.link ?? null
+      reportPath = own ? cap(own.path, REPORT_PATH_CAP) : undefined
     }
     const at = await $.clock.now()
     await update($, agents, list => {
@@ -263,7 +269,7 @@ export const register: Register = (on, options) => {
       const extra: Linked = isWorker
         ? linkOf(link, link ? gateOf(link.persona, reg) : undefined, list, e.description)
         : { round: 1 + list.filter(a => e.description && norm(a.description) === norm(e.description)).length }
-      const run: AgentRun = { ...base, ...extra }
+      const run: AgentRun = { ...base, ...extra, ...(reportPath ? { reportPath } : {}) }
       return [...list.filter(a => a.id !== run.id), run].slice(-200)
     })
     await update($, now, () => at)
