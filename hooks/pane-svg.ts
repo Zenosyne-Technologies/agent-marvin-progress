@@ -72,7 +72,7 @@ export const metaOf = (a: AgentRun): string[] => {
   return meta
 }
 
-export const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>, label: string): string => {
+export const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>): string => {
   const s = tr()
   const gap = 6
   const tw = (W - gap * 2) / 3
@@ -85,8 +85,19 @@ export const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>
     W,
     headerHeight(title),
     `${title ? `<text class="t" ${startText(W, 0, 15)} font-family="${FONT}" font-size="14" font-weight="600">${xml(fitText(title, 14, W))}</text>` : ''}
-${tile(0, fitText(`${s.cost} · ${label}`, 11, tw - 18), '≈' + fmtCost(t.cost))}${tile(1, s.tokens, fmtTokens(t.tokens))}${tile(2, s.time, fmtTime(t.time))}`,
+${tile(0, fitText(s.costEst, 11, tw - 18), '≈' + fmtCost(t.cost))}${tile(1, s.tokens, fmtTokens(t.tokens))}${tile(2, s.time, fmtTime(t.time))}`,
   )
+}
+
+/**
+ * A run's step text: `2/4 · note` while it runs (or after it failed); a finished run `✓ note`,
+ * since a worker need not report its last step and `0/4` beside a full bar reads wrong.
+ * '' when it reported no steps. `sep` goes between the count and the note.
+ */
+export const stepText = (a: AgentRun, sep = ' · '): string => {
+  if (!a.stepTotal) return ''
+  if (a.status === 'done') return `✓${a.stepNote ? ` ${a.stepNote}` : ''}`
+  return `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? `${sep}${a.stepNote}` : ''}`
 }
 
 /** One run's row on the desktop; the fleet pane draws a child's runs with it too. */
@@ -97,7 +108,7 @@ export const agentSvg = (W: number, a: AgentRun, at: number): string => {
   const textW = W - 42 - 22
   const progress = progressOf(a)
   const stats = `${s.ctx} ${ctx}% · ${fmtTokens(a.contextTokens)}  ≈${fmtCost(a.costUsd)}  ${fmtTime(elapsed(a, at))}`
-  const steps = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' · ' + a.stepNote : ''}` : ''
+  const steps = stepText(a)
   const stepsW = Math.max(0, textW - textWidth(stats, 11) - 12)
   // Without reported steps the bar falls back to the context, drawn grey.
   const fillW = Math.round(textW * (progress ?? ctx / 100))
