@@ -87,8 +87,11 @@ export function detailRows(a: AgentRun, f: Flow | null, at: number, rateLabel: s
   return rows
 }
 
-/** How tall an open card stands on the desktop, so the pane's grid makes room for it. */
-export const detailHeight = (rows: readonly DetailRow[]): number => (rows.length + 4) * LINE_H
+/**
+ * How tall an open card stands on the desktop, so the pane's grid makes room for it: a line
+ * a row, its head, border and margin, and a whole line for the step bar when it has one.
+ */
+export const detailHeight = (rows: readonly DetailRow[]): number => (rows.length + 4 + (rows.some(r => r.bar !== undefined) ? 1 : 0)) * LINE_H
 
 type Ui = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button'>
 type SvgEl = Elements['desktop']['Svg']
@@ -125,10 +128,12 @@ export function detailCard(ui: Ui, a: AgentRun, rows: readonly DetailRow[], opts
   const Svg = opts.svg
   const color = tierColor(tierOfRun(a))
   const labelW = Math.max(...rows.map(r => [...r.label].length)) + 1
+  // Hebrew mirrors the card: labels and the toggle on the right, values toward the left.
+  const row = isRtl() ? 'row-reverse' : 'row'
   return (
     <Box key={`detail-${a.id}`} flexDirection="column" borderStyle="round" borderColor={color} paddingX={1} marginBottom={1}>
       {opts.toggle ? (
-        <Box key={`detail-head-${a.id}`} flexDirection="row" justifyContent="space-between" gap={1}>
+        <Box key={`detail-head-${a.id}`} flexDirection={row} justifyContent="space-between" gap={1}>
           <Text bold wrap="truncate-end">
             {hoverName(a)}
           </Text>
@@ -137,7 +142,7 @@ export function detailCard(ui: Ui, a: AgentRun, rows: readonly DetailRow[], opts
       ) : null}
       {rows.map(r => (
         <Box key={`detail-${a.id}-${r.key}`} flexDirection="column">
-          <Box flexDirection="row" gap={1}>
+          <Box flexDirection={row} gap={1}>
             <Box width={labelW} flexShrink={0}>
               <Text dimColor>{r.label}</Text>
             </Box>

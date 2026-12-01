@@ -3,7 +3,8 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import type { AgentRun } from '../types'
-import { MAX_OPEN, detailRows, fmtClock, hasPointer, isOpenRun } from './detail'
+import { MAX_OPEN, detailHeight, detailRows, fmtClock, hasPointer, isOpenRun } from './detail'
+import { LINE_H } from './draw'
 import { capRun } from './fleet/writer'
 import { FakeFs, NOW, ROOT, child, snap, world as fleetWorld } from './fleet/test-world'
 import { PANEL_DEFAULT } from './state'
@@ -142,6 +143,9 @@ test('detail: rows', async () => {
   expect(rows.find(r => r.key === 'time')?.value).toBe(`started ${fmtClock(START)} · took 1:05`)
   expect(rows.find(r => r.key === 'spend')?.value).toBe('ctx 0% · 2k tokens · ≈$0.25 est. (built-in rates)')
   expect(rows.find(r => r.key === 'steps')).toMatchObject({ value: 'not reported', bar: 1 })
+  // The desktop grid makes room for the step bar: a finished run always draws one.
+  expect(detailHeight(rows)).toBe((rows.length + 5) * LINE_H)
+  expect(detailHeight(rows.filter(r => r.key !== 'steps'))).toBe((rows.length - 1 + 4) * LINE_H)
   // State written before v0.2.0 has no `openRuns`.
   expect(isOpenRun(PANEL_DEFAULT, 'g1')).toBe(false)
   expect(MAX_OPEN).toBeGreaterThan(1)
