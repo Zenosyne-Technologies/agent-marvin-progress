@@ -1,6 +1,6 @@
 {
   "name": "marvin-progress",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Live progress band, agents panel and fleet view for Marvin (the Agentic Operating System): running, finished and planned subagents with model, task progress, context, cost and time. Companion to marvin.",
   "author": {
     "name": "Emprove Services Kft.",

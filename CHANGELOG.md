@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0] — 2026-12-01
+
+### Added
+- Hover names (desktop and mobile): a pointer on an agent's card, a crab of the collapsed strip, the band's segment or a fleet row shows a chip naming the persona and its tier. Drawn hidden and absolutely placed, so nothing moves; the terminal shows none.
+- Agent cards: a press opens a run's detail view with its issue and task, dispatch description, gate, rung, round and verdict, persona and tier, model and effort, step bar and note, start time and elapsed, context, tokens and estimated cost, and the run-report path. Terminal and mobile press the row's title; desktop presses a `▸ Details` button that appears on hover. Fleet child runs open the same card.
+- The run-report path is read from the brief at spawn and kept for the session only (never in the fleet status file). No other brief text is stored.
+
+### Changed
+- The collapsed agents strip on desktop draws one tile per crab (so each crab can name itself), with the totals as a line beneath.
+- A run row's title line on the terminal and mobile is now a button, prefixed `▸`/`▾`.
+
 ## [0.1.0] — 2026-11-30
 
 First release: a fork of savvy-progress v1.2.1 (JohnnyVizz/claude-kit `plugins/savvy-progress` at af8902c, MIT), re-keyed to Marvin.
