@@ -6,10 +6,11 @@ import { MOD_COSTUMES, tierColor } from '../avatar'
 import type { Avatar } from '../avatar'
 import { glyphOf } from '../costumes'
 import { FONT, crab, crabWidth, ctxBar, endText, fitText, fmtCost, mx, startText, svg, textWidth, xml } from '../draw'
+import { detailCard, detailRows, hasPointer, hoverName, hoverTag, isOpenRun, personaName, toggleRun } from '../detail'
 import { runRow } from '../pane'
 import { agentSvg } from '../pane-svg'
 import { tierOf } from '../registry'
-import { FLEET_DEFAULT, currentRegistry, isRtl, openPane, refreshRegistry, tr } from '../state'
+import { FLEET_DEFAULT, PANEL_DEFAULT, currentRegistry, isRtl, openPane, refreshRegistry, tierOfRun, tr } from '../state'
 import { FLEET_PANE, isWaiting, waitingCount } from './reader'
 
 // The fleet pane (`marvin-fleet`, a master's only): one row per child epic, waiting rows
@@ -18,6 +19,7 @@ import { FLEET_PANE, isWaiting, waitingCount } from './reader'
 // (`xml`), plain Text in the terminal, and never handed to a model.
 
 const fleet = atom({ plugin: 'marvin-progress', key: 'fleet' } as const, FLEET_DEFAULT)
+const panel = atom({ plugin: 'marvin-progress', key: 'panel' } as const, PANEL_DEFAULT)
 
 /** Rows shown before the rest fold into `+n more`; waiting rows are shown past it. */
 export const MAX_SHOWN = 8
@@ -67,6 +69,10 @@ const activeText = (a: Snapshot['active']): string =>
 const spendText = (sn: Snapshot): string => `${tr().ctx} ${Math.round(sn.ctx_pct)}% · ≈${fmtCost(sn.est_cost_usd)} ${sn.rate_label}`
 
 const titleOf = (r: FleetRow): string => `${r.epic}${r.snapshot?.epic?.title ? ` · ${r.snapshot.epic.title}` : ''}`
+
+/** What a hover over a child's crew says: each running persona with its tier. */
+const crewNames = (sn: Snapshot | null): string =>
+  (sn?.crew ?? []).map(c => personaName(c.persona, tierOf(c.persona, '', currentRegistry()))).join(', ')
 
 /** One child epic on the desktop, as one Svg: every child string escaped. */
 export function fleetSvg(W: number, r: FleetRow): string {
@@ -139,7 +145,11 @@ export function registerFleetPane(on: On): void {
     const ui = $.ui.resolve(e)
     const { Box, Text, Button } = ui
     const f = await read($, fleet)
+    const p = await read($, panel)
+    const pointer = hasPointer(e.surface)
     const { shown, more } = shownRows(f.rows)
+    // A child's run as the agents pane opens it: the child's own rate label, no flow (titles stay the child's).
+    const detailOf = (r: FleetRow, a: Snapshot['agents'][number]) => detailRows(a, null, r.snapshot?.updated ?? 0, r.snapshot?.rate_label ?? '')
     const head = fleetLabel(f) || s.fleet.pane
     const header = (
       <Box key="fleet-head" flexDirection="row" justifyContent="space-between" gap={1}>
@@ -182,11 +192,28 @@ export function registerFleetPane(on: On): void {
           {f.rows.length === 0 ? <Text dimColor>{s.fleet.empty}</Text> : null}
           {shown.map(r => (
             <Box key={`fleet-row-${r.epic}`} flexDirection="column">
-              <Svg source={fleetSvg(W, r)} alt={[titleOf(r), stateWord(r)].join(': ')} width={W} height={ROW_H} />
+              <Box key={`fleet-head-${r.epic}`} flexDirection="column">
+                <Svg source={fleetSvg(W, r)} alt={[titleOf(r), stateWord(r)].join(': ')} width={W} height={ROW_H} />
+                {crewNames(r.snapshot) ? hoverTag(ui, crewNames(r.snapshot), ACCENT, 0, 2) : null}
+              </Box>
               {buttons(r)}
-              {childRuns(r).map(a => (
-                <Svg key={`fleet-run-${a.id}`} source={agentSvg(W, a, r.snapshot?.updated ?? 0)} alt={`${a.type}: ${a.status}`} width={W} height={66} />
-              ))}
+              {childRuns(r).map(a => {
+                const key = `fleet-detail-${a.id}`
+                const isOpen = isOpenRun(p, a.id)
+                return (
+                  <Box key={`fleet-run-${a.id}`} flexDirection="column">
+                    <Svg source={agentSvg(W, a, r.snapshot?.updated ?? 0)} alt={`${a.type}: ${a.status}`} width={W} height={66} />
+                    {hoverTag(ui, hoverName(a), tierColor(tierOfRun(a)), 5)}
+                    {isOpen ? (
+                      detailCard(ui, a, detailOf(r, a), { toggle: <Button key={key} label={`▾ ${s.detail.hide}`} plain onPress={() => toggleRun($, a.id)} />, svg: Svg, width: W })
+                    ) : (
+                      <Box position="absolute" top={0} {...(isRtl() ? { left: 0 } : { right: 0 })} display="none" hover={{ display: 'flex' }}>
+                        <Button key={key} label={`${isRtl() ? '◂' : '▸'} ${s.detail.details}`} plain onPress={() => toggleRun($, a.id)} />
+                      </Box>
+                    )}
+                  </Box>
+                )
+              })}
             </Box>
           ))}
           {footer}
@@ -208,6 +235,7 @@ export function registerFleetPane(on: On): void {
           const active = sn ? activeText(sn.active) : ''
           return (
             <Box key={`fleet-row-${r.epic}`} flexDirection="column" marginTop={1}>
+              {pointer && crewNames(sn) ? hoverTag(ui, crewNames(sn), ACCENT, 2) : null}
               <Box flexDirection="row" gap={1}>
                 <Text bold wrap="truncate-end" color={waiting ? WAIT : undefined}>
                   {(waiting ? '⚑ ' : '') + titleOf(r)}
@@ -240,7 +268,16 @@ export function registerFleetPane(on: On): void {
                 </Text>
               ) : null}
               {buttons(r)}
-              {childRuns(r).map(a => runRow(ui, a, sn?.updated ?? 0, barW))}
+              {childRuns(r).map(a => {
+                const isOpen = isOpenRun(p, a.id)
+                return runRow(ui, a, sn?.updated ?? 0, barW, {
+                  isOpen,
+                  onToggle: () => toggleRun($, a.id),
+                  toggleKey: `fleet-detail-${a.id}`,
+                  pointer,
+                  ...(isOpen ? { detail: detailOf(r, a) } : {}),
+                })
+              })}
             </Box>
           )
         })}
