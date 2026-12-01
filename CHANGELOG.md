@@ -9,6 +9,11 @@
 ### Removed
 - The hover name chip (agents pane, band, fleet pane). It drew over the card's own lines; the persona is now on the card itself. The desktop card's `▸ Details` button still shows on hover.
 
+### Fixed
+- A finished run that reported steps read `0/4` beside a full bar; it now shows `✓` with its last step note.
+- The desktop card's `▸ Details` button sat outside the card's frame at the pane's edge; it now sits inside, clear of the status mark.
+- The cost tile cut its label (`Cost · est. (rates 202…`); it reads `Cost (est.)`, with the rate label in full beside *Collapse* and on each open card.
+
 ## [0.2.0] — 2026-12-01
 
 ### Added
