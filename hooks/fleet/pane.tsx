@@ -6,7 +6,7 @@ import { MOD_COSTUMES, tierColor } from '../avatar'
 import type { Avatar } from '../avatar'
 import { glyphOf } from '../costumes'
 import { FONT, crab, crabWidth, ctxBar, endText, fitText, fmtCost, mx, startText, svg, textWidth, xml } from '../draw'
-import { detailCard, detailRows, hasPointer, hoverName, hoverTag, isOpenRun, personaName, toggleRun } from '../detail'
+import { detailCard, detailRows, isOpenRun, toggleRun } from '../detail'
 import { runRow } from '../pane'
 import { agentSvg } from '../pane-svg'
 import { tierOf } from '../registry'
@@ -69,10 +69,6 @@ const activeText = (a: Snapshot['active']): string =>
 const spendText = (sn: Snapshot): string => `${tr().ctx} ${Math.round(sn.ctx_pct)}% · ≈${fmtCost(sn.est_cost_usd)} ${sn.rate_label}`
 
 const titleOf = (r: FleetRow): string => `${r.epic}${r.snapshot?.epic?.title ? ` · ${r.snapshot.epic.title}` : ''}`
-
-/** What a hover over a child's crew says: each running persona with its tier. */
-const crewNames = (sn: Snapshot | null): string =>
-  (sn?.crew ?? []).map(c => personaName(c.persona, tierOf(c.persona, '', currentRegistry()))).join(', ')
 
 /** One child epic on the desktop, as one Svg: every child string escaped. */
 export function fleetSvg(W: number, r: FleetRow): string {
@@ -146,7 +142,6 @@ export function registerFleetPane(on: On): void {
     const { Box, Text, Button } = ui
     const f = await read($, fleet)
     const p = await read($, panel)
-    const pointer = hasPointer(e.surface)
     const { shown, more } = shownRows(f.rows)
     // A child's run as the agents pane opens it: the child's own rate label, no flow (titles stay the child's).
     const detailOf = (r: FleetRow, a: Snapshot['agents'][number]) => detailRows(a, null, r.snapshot?.updated ?? 0, r.snapshot?.rate_label ?? '')
@@ -192,10 +187,7 @@ export function registerFleetPane(on: On): void {
           {f.rows.length === 0 ? <Text dimColor>{s.fleet.empty}</Text> : null}
           {shown.map(r => (
             <Box key={`fleet-row-${r.epic}`} flexDirection="column">
-              <Box key={`fleet-head-${r.epic}`} flexDirection="column">
-                <Svg source={fleetSvg(W, r)} alt={[titleOf(r), stateWord(r)].join(': ')} width={W} height={ROW_H} />
-                {crewNames(r.snapshot) ? hoverTag(ui, crewNames(r.snapshot), ACCENT, 0, 2) : null}
-              </Box>
+              <Svg source={fleetSvg(W, r)} alt={[titleOf(r), stateWord(r)].join(': ')} width={W} height={ROW_H} />
               {buttons(r)}
               {childRuns(r).map(a => {
                 const key = `fleet-detail-${a.id}`
@@ -203,7 +195,6 @@ export function registerFleetPane(on: On): void {
                 return (
                   <Box key={`fleet-run-${a.id}`} flexDirection="column">
                     <Svg source={agentSvg(W, a, r.snapshot?.updated ?? 0)} alt={`${a.type}: ${a.status}`} width={W} height={66} />
-                    {hoverTag(ui, hoverName(a), tierColor(tierOfRun(a)), 5)}
                     {isOpen ? (
                       detailCard(ui, a, detailOf(r, a), { toggle: <Button key={key} label={`▾ ${s.detail.hide}`} plain onPress={() => toggleRun($, a.id)} />, svg: Svg, width: W })
                     ) : (
@@ -235,7 +226,6 @@ export function registerFleetPane(on: On): void {
           const active = sn ? activeText(sn.active) : ''
           return (
             <Box key={`fleet-row-${r.epic}`} flexDirection="column" marginTop={1}>
-              {pointer && crewNames(sn) ? hoverTag(ui, crewNames(sn), ACCENT, 2) : null}
               <Box flexDirection="row" gap={1}>
                 <Text bold wrap="truncate-end" color={waiting ? WAIT : undefined}>
                   {(waiting ? '⚑ ' : '') + titleOf(r)}
@@ -274,7 +264,7 @@ export function registerFleetPane(on: On): void {
                   isOpen,
                   onToggle: () => toggleRun($, a.id),
                   toggleKey: `fleet-detail-${a.id}`,
-                  pointer,
+                  cols,
                   ...(isOpen ? { detail: detailOf(r, a) } : {}),
                 })
               })}

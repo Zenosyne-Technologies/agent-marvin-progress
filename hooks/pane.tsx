@@ -2,12 +2,12 @@ import { atom, read, update } from 'claude-code'
 import type { Elements, On } from 'claude-code'
 
 import type { AgentRun, Flow, Panel, PlannedTask } from '../types'
-import { LINE_H, STATUS_GLYPH, ctxBar, ctxOf, elapsed, fmtCost, fmtTime, fmtTokens, gridSvg, gridTiles, headerHeight, modelName, progressOf } from './draw'
+import { LINE_H, STATUS_GLYPH, cells, ctxBar, ctxOf, elapsed, fmtCost, fmtTime, fmtTokens, gridSvg, gridTiles, headerHeight, modelName, progressOf } from './draw'
 import { tierColor } from './avatar'
 import { glyphOf } from './costumes'
 import { flowTitle, gateStrip } from './flow'
-import { agentSvg, avatarOfRun, crabTileSvg, headerSvg, metaOf, nameOf, plannedAvatar, plannedMeta, plannedSvg, plannedTier, totals } from './pane-svg'
-import { detailCard, detailHeight, detailRows, hasPointer, hoverName, hoverTag, isOpenRun, personaName, toggleRun } from './detail'
+import { agentSvg, avatarOfRun, compactSvg, fitMeta, headerSvg, metaVariants, nameOf, plannedAvatar, plannedHead, plannedSvg, plannedTier, plannedVariants, tierHead, totals } from './pane-svg'
+import { detailCard, detailHeight, detailRows, isOpenRun, toggleRun } from './detail'
 import type { DetailRow } from './detail'
 import { totalLabel } from './pricing'
 import { FLEET_DEFAULT, PANEL_DEFAULT, PRICING_DEFAULT, isRtl, refreshRegistry, tierOfRun, tierWord, tr } from './state'
@@ -56,10 +56,27 @@ type Ink = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button'>
 
 /**
  * How a run's text rows behave: with `onToggle` the title line is a Button that opens
- * the detail card (`detail`, drawn while `isOpen`); with `pointer` (desktop, mobile) a
- * hover over the row reveals the persona and its tier.
+ * the detail card (`detail`, drawn while `isOpen`). `cols` is the row's width in cells,
+ * which the tier line fits itself to.
  */
-export type RowOpts = { isOpen?: boolean; onToggle?: () => unknown; toggleKey?: string; pointer?: boolean; detail?: readonly DetailRow[] }
+export type RowOpts = { isOpen?: boolean; onToggle?: () => unknown; toggleKey?: string; detail?: readonly DetailRow[]; cols?: number }
+
+/**
+ * A row's second line in text: the persona and tier in the tier's colour, then the fullest
+ * meta that fits `cols` (effort dropped first, then the model), cut at its end past that.
+ */
+export function tierLine(ui: Pick<Ink, 'Text'>, head: string, variants: readonly string[][], color: string, cols: number) {
+  const { Text } = ui
+  const room = cols - 2 - cells(head) - 3
+  const meta = fitMeta(variants, m => cells(m.join(' · ')) <= room).join(' · ')
+  return (
+    <Text wrap="truncate-end">
+      {'  '}
+      <Text color={color}>{head}</Text>
+      {meta ? <Text dimColor>{` · ${meta}`}</Text> : null}
+    </Text>
+  )
+}
 
 /** One run's rows in text (terminal, mobile); the fleet pane draws a child's runs with it too. */
 export function runRow(ui: Ink, a: AgentRun, at: number, barW: number, o: RowOpts = {}) {
@@ -101,10 +118,7 @@ export function runRow(ui: Ink, a: AgentRun, at: number, barW: number, o: RowOpt
   return (
     <Box key={a.id} flexDirection="column" marginBottom={1}>
       {head}
-      <Text dimColor wrap="truncate-end">
-        {'  '}
-        {tier === 'other' ? a.type : tierWord(tier)} · {metaOf(a).join(' · ')}
-      </Text>
+      {tierLine(ui, tierHead(a), metaVariants(a), color, o.cols ?? Number.POSITIVE_INFINITY)}
       <Text wrap="truncate-end">
         {'  '}
         {progress === null ? <Text dimColor>{ctxBar(ctx, barW)}</Text> : <Text color={color}>{ctxBar(progress * 100, barW)}</Text>}
@@ -114,7 +128,6 @@ export function runRow(ui: Ink, a: AgentRun, at: number, barW: number, o: RowOpt
           {s.ctx} {ctx}% · {fmtTokens(a.contextTokens)} ≈{fmtCost(a.costUsd)} {fmtTime(elapsed(a, at))}
         </Text>
       </Text>
-      {o.pointer ? hoverTag(ui, hoverName(a), color, 2) : null}
       {o.isOpen && o.detail ? detailCard(ui, a, o.detail) : null}
     </Box>
   )
@@ -186,34 +199,19 @@ export function registerPane(on: On): void {
       const W = Math.max(240, Math.min(900, (e.props.bodyColumns || 40) * 8 - 8))
       const align = isRtl() ? 'flex-end' : undefined
       if (p.isCompact) {
-        // One tile a crab, so a hover names the crab under the pointer.
-        const tiles = [
-          ...[...running, ...finished].map(a => ({ id: a.id, av: avatarOfRun(a), color: tierColor(tierOfRun(a)), status: a.status as string, name: hoverName(a) })),
-          ...planned.map(pl => ({ id: `plan-${pl.key}`, av: plannedAvatar(pl), color: tierColor(plannedTier(pl)), status: 'planned', name: pl.persona ? personaName(pl.persona, plannedTier(pl)) : `${pl.key} · ${pl.title}` })),
-        ]
         return (
           <Box flexDirection="column" gap={1} alignItems={align}>
-            <Box key="crabs" flexDirection={isRtl() ? 'row-reverse' : 'row'} flexWrap="wrap">
-              {tiles.map(tl => (
-                <Box key={`crab-${tl.id}`}>
-                  <Svg source={crabTileSvg(tl.av, tl.color, tl.status)} alt={tl.name} width={36} height={32} />
-                  {hoverTag(ui, tl.name, tl.color, 0, 2)}
-                </Box>
-              ))}
-            </Box>
-            <Text dimColor>{summary}</Text>
+            <Svg source={compactSvg(W, list, planned, t)} alt={`${list.length} ${s.agentsCount}, ${summary}`} width={W} height={32} />
             {toggleCompact}
           </Box>
         )
       }
       const rowOf = (a: AgentRun, word: string) => {
-        const color = tierColor(tierOfRun(a))
         const key = `marvin-detail-${a.id}`
         const isOpen = isOpenRun(p, a.id)
         return (
           <Box key={`agent-${a.id}`} flexDirection="column">
             <Svg source={agentSvg(W, a, at)} alt={`${nameOf(a)}: ${modelName(a.model)}, ${word}`} width={W} height={66} />
-            {hoverTag(ui, hoverName(a), color, 5)}
             {isOpen ? (
               detailCard(ui, a, detailOf(a), { toggle: <Button key={key} label={`▾ ${s.detail.hide}`} plain onPress={toggleOf(a)} />, svg: Svg, width: W })
             ) : (
@@ -244,10 +242,7 @@ export function registerPane(on: On): void {
             {runGroups.flatMap(g => [head(g), ...g.runs.map(a => rowOf(a, s.isRunning))])}
             {planned.length > 0 && <Text dimColor>{`${s.planned} · ${planned.length}`}</Text>}
             {planned.map(pl => (
-              <Box key={`plan-${pl.key}`} flexDirection="column">
-                <Svg source={plannedSvg(W, pl)} alt={`${pl.key} ${pl.title}: ${s.isPlanned}`} width={W} height={46} />
-                {pl.persona ? hoverTag(ui, personaName(pl.persona, plannedTier(pl)), tierColor(plannedTier(pl)), 5) : null}
-              </Box>
+              <Svg key={`plan-${pl.key}`} source={plannedSvg(W, pl)} alt={`${pl.key} ${pl.title}: ${s.isPlanned}`} width={W} height={46} />
             ))}
             {finished.length > 0 && toggleDone}
             {shownDone.flatMap(g => [head(g), ...g.runs.map(a => rowOf(a, s.isFinished))])}
@@ -259,10 +254,9 @@ export function registerPane(on: On): void {
     // Terminal: the same content in text rows.
     const cols = Math.max(24, e.props.bodyColumns || 40)
     const barW = Math.max(6, Math.min(20, cols - 34))
-    const pointer = hasPointer(e.surface)
     const row = (a: AgentRun) => {
       const isOpen = isOpenRun(p, a.id)
-      return runRow(ui as Ink, a, at, barW, { isOpen, onToggle: toggleOf(a), pointer, ...(isOpen ? { detail: detailOf(a) } : {}) })
+      return runRow(ui as Ink, a, at, barW, { isOpen, onToggle: toggleOf(a), cols, ...(isOpen ? { detail: detailOf(a) } : {}) })
     }
 
     return (
@@ -303,11 +297,7 @@ export function registerPane(on: On): void {
                   <Text dimColor wrap="truncate-end">
                     <Text color={av.color}>{glyphOf(av.costume)}</Text> {pl.key} · {pl.title} ◷
                   </Text>
-                  <Text dimColor wrap="truncate-end">
-                    {'  '}
-                    {[tierWord(tier), ...plannedMeta(pl)].join(' · ')}
-                  </Text>
-                  {pointer && pl.persona ? hoverTag(ui as Ink, personaName(pl.persona, tier), tierColor(tier), 2) : null}
+                  {tierLine(ui as Ink, plannedHead(pl), plannedVariants(pl), tierColor(tier), cols)}
                 </Box>
               )
             })}
