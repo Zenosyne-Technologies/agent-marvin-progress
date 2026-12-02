@@ -12,6 +12,7 @@
 - The terminal draws no bar on a finished run. The compact strip marks a failed run.
 
 ### Fixed
+- The band's details said "Nothing running" while the agents panel showed an agent running. A run whose brief carried no parseable run path was matched to no task, so its task stayed up next and planned, and the band's crew counted it twice. Runs now match a task by their run path, else by the known task key heading their description, everywhere. The details' Running column lists the live runs, the same set as the agents panel, including a run that matches no task.
 - Tier-coloured text met WCAG AA on neither pane scheme (3.2–4.3:1), nor did the planned rows' meta. Tier text is now drawn in each tier's own hue, deepened or lifted per scheme to at least 4.5:1.
 - Rows carry a full screen-reader description instead of `name: model, state`; the decorative grid is gone.
 

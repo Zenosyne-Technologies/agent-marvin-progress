@@ -5,7 +5,7 @@ import type { AgentRun, Flow, Panel, PlannedTask } from '../types'
 import { STATUS_GLYPH, cells, ctxBar, ctxOf, elapsed, fmtCost, fmtTime, fmtTokens, progressOf } from './draw'
 import { tierColor } from './avatar'
 import { glyphOf } from './costumes'
-import { flowTitle, gateStages, gateStrip } from './flow'
+import { flowTitle, gateStages, gateStrip, knownKeys, runKey } from './flow'
 import { PLANNED_H, agentSvg, avatarOfRun, compactSvg, drawerSvg, fitMeta, groupHeadSvg, headerHeight, headerSvg, metaVariants, nameOf, plannedAvatar, plannedHead, plannedSvg, plannedTier, plannedVariants, rowAlt, runHeight, spendByTier, stepText, tierHead, totals } from './pane-svg'
 import { detailCard, detailRows, isOpenRun, toggleRun } from './detail'
 import type { DetailRow } from './detail'
@@ -49,7 +49,8 @@ const groupsOf = (runs: readonly AgentRun[], all: readonly AgentRun[], f: Flow |
 
 const plannedOf = (f: Flow | null, list: readonly AgentRun[]): PlannedTask[] => {
   if (!f || f.isFinished) return []
-  return f.tasks.filter(t => !f.closed.includes(t.key) && !list.some(a => a.link?.key === t.key))
+  const known = knownKeys(f)
+  return f.tasks.filter(t => !f.closed.includes(t.key) && !list.some(a => runKey(a, known) === t.key))
 }
 
 type Ink = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button'>
