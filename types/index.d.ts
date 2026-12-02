@@ -102,6 +102,8 @@ export type Panel = {
   isBandDismissed?: boolean
   /** The band's body is shown (its Show/Hide toggle, 0.3.1); absent means hidden. */
   isBandOpen?: boolean
+  /** The Marvin widget was opened by itself this session (once; closing it is the person's to keep). */
+  isWidgetOffered?: boolean
   /** The runs whose detail card is open, by run id (absent in state written before v0.2.0). */
   openRuns?: string[]
 }
