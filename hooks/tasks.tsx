@@ -10,7 +10,7 @@ import { tierOf } from './registry'
 import { currentRegistry, isRtl, refreshRegistry, tierOfRun, tr } from './state'
 
 // The Details view (0.3.0): the items behind the band's `x/y`, one row per planned task in
-// the plan's order, each with its state (waiting, running, done), key, title, size and
+// the plan's order (closed ones checked and faded: the band itself drops them), each with its state (waiting, running, done), key, title, size and
 // persona, and the live run's step bar and note. A pane opened from the band's Details
 // button (or `/marvin-tasks`) with a dialog's manners: it takes the keyboard and Escape
 // closes it. The hooks API has no true modal; this is the closest it offers.
@@ -235,6 +235,7 @@ export function taskRowSvg(W: number, r: TaskRow): string {
     H,
     `<g data-state="${r.status}${r.isFailed ? ' failed' : ''}${r.isLive ? ' live' : ''}">
 ${icon(W, r, 17)}
+<g${isDone ? ' opacity="0.5"' : ''}>
 <text class="s" ${startText(W, TEXT_X, 21, false)} font-family="${FONT}" font-size="11.5" font-weight="600" font-variant-numeric="tabular-nums">${xml(r.key)}</text>
 ${r.title ? `<text class="${isDone ? 's' : 't'}" ${startText(W, TEXT_X + keyW, 21)} font-family="${FONT}" font-size="13" font-weight="${isDone ? 500 : 600}">${xml(fitText(r.title, 13, titleRoom))}</text>` : ''}
 ${chip ? `<rect class="k" x="${mx(W, W - chipW - 2, chipW)}" y="8" width="${chipW}" height="17" rx="8.5"/><text class="s" x="${mx(W, W - chipW / 2 - 2)}" y="20.5" text-anchor="middle" font-family="${FONT}" font-size="10" font-weight="700">${chip}</text>` : ''}
@@ -245,6 +246,7 @@ ${
 <text class="s" ${startText(W, TEXT_X + barW + 10, 53)} font-family="${FONT}" font-size="11.5" font-variant-numeric="tabular-nums">${xml(fitText(step, 11.5, Math.max(0, textW - barW - 10)))}</text>`
     : ''
 }
+</g>
 </g>
 <line class="ln" x1="${mx(W, TEXT_X, W - TEXT_X)}" y1="${H - 0.5}" x2="${mx(W, W, 0)}" y2="${H - 0.5}"/>`,
   )
@@ -269,7 +271,7 @@ function textRow(ui: Ink, r: TaskRow, cols: number) {
     <Box key={`task-${r.key}`} flexDirection="column">
       <Box flexDirection="row" gap={1}>
         <Text color={g.color}>{g.mark}</Text>
-        <Text bold>{r.key}</Text>
+        {isDone ? <Text dimColor>{r.key}</Text> : <Text bold>{r.key}</Text>}
         {r.title ? (
           <Text wrap="truncate-end" dimColor={isDone}>
             {r.title}
@@ -280,7 +282,7 @@ function textRow(ui: Ink, r: TaskRow, cols: number) {
       {head || meta ? (
         <Text wrap="truncate-end">
           {'  '}
-          {head ? <Text color={tierColor(r.tier)}>{head}</Text> : null}
+          {head ? isDone ? <Text dimColor>{head}</Text> : <Text color={tierColor(r.tier)}>{head}</Text> : null}
           {meta ? <Text dimColor>{`${head ? ' · ' : ''}${meta}`}</Text> : null}
         </Text>
       ) : null}
