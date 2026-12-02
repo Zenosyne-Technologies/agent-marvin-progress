@@ -77,6 +77,16 @@ async function work($: Engine): Promise<void> {
   await $.tool.call({ tool: STEP, agentId: 'a2', done: 2, total: 5, note: 'wiring the pane' } as never)
 }
 
+// What a session start needs beneath the plugins; registered before the test's first call on `$`.
+function startable(on: On): void {
+  on('settings.read', async () => ({ value: {} }) as never)
+  on('session.start', async () => ({ cwd: '/repo' }) as never)
+  on('tool.register', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('session.cwd', () => ({ value: '/repo' }) as never)
+}
+const start = ($: Engine) => $.session.start({ source: 'startup', cwd: '/repo', surface: 'terminal', isInteractive: true } as never)
+
 type El = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
 const flat = (node: unknown): string => {
   if (typeof node === 'string') return node
@@ -264,15 +274,80 @@ test('details: no progress, a quiet line', async ($, on) => {
 
 test('details: command toggles the view', async ($, on) => {
   const w = world(on)
-  on('settings.read', async () => ({ value: {} }) as never)
-  on('session.start', async () => ({ cwd: '/repo' }) as never)
-  on('tool.register', () => ({ value: undefined }) as never)
-  on('command.register', () => ({ value: undefined }) as never)
-  on('session.cwd', () => ({ value: '/repo' }) as never)
-  await $.session.start({ source: 'startup', cwd: '/repo', surface: 'terminal', isInteractive: true } as never)
+  startable(on)
+  await start($)
   await plan($)
   expect((await $.command.run({ command: 'marvin-tasks', args: '' } as never))?.text).toBe('Tasks view opened.')
   expect(w.opened.at(-1)?.id).toBe('marvin-tasks')
   expect((await $.command.run({ command: 'marvin-tasks', args: '' } as never))?.text).toBe('Tasks view closed.')
   expect((await $.command.run({ command: 'marvin-tasks', args: 'open' } as never))?.text).toBe('Tasks view opened.')
+})
+
+// The idle band: a Marvin session always has its row; with nothing in play it rests.
+test('idle: shown with marvin and no progress', async ($, on) => {
+  world(on)
+  startable(on)
+  await start($)
+  for (const surface of SURFACES) {
+    const tree = await drawn($, surface, BAND)
+    const out = flat(tree)
+    expect(out).toContain('Marvin · idle')
+    // One quiet row: Details, no crew count, no bar, no last epic yet.
+    expect(buttons(tree).map(b => b.props?.key)).toEqual(['marvin-details'])
+    expect(out).not.toMatch(/\d+\/\d+/)
+    expect(out).not.toContain('last:')
+    if (surface !== 'terminal') {
+      expect(out).toContain('data-idle="1"')
+      // The resting conductor: drawn still (no `moving` in its tag).
+      expect(out).toMatch(/data-avatar="conductor\/#[0-9A-Fa-f]{6}\/[a-z]+"/)
+    }
+  }
+  // Its Details shows the idle card.
+  for (const surface of SURFACES) {
+    const out = flat(await drawn($, surface, TASKS()))
+    expect(out).toContain('Marvin · idle')
+    expect(out).toContain('Nothing in progress. The next plan shows here.')
+  }
+})
+
+test('idle: hidden without marvin', async ($, on) => {
+  world(on, { isMarvin: false })
+  startable(on)
+  await start($)
+  for (const surface of SURFACES) {
+    const tree = await drawn($, surface, BAND)
+    expect(isEngine(tree) || flat(tree) === '').toBe(true)
+  }
+  // The Details view, opened by its command, says there is nothing, with no idle card.
+  const out = flat(await drawn($, 'desktop', TASKS()))
+  expect(out).toContain('No progress in this session yet.')
+  expect(out).not.toContain('Marvin · idle')
+})
+
+test('idle: live on the first report, idle again when the epic finishes', async ($, on) => {
+  world(on)
+  startable(on)
+  await start($)
+  for (const surface of SURFACES) expect(flat(await drawn($, surface, BAND))).toContain('Marvin · idle')
+  await plan($)
+  for (const surface of SURFACES) {
+    const tree = await drawn($, surface, BAND)
+    const out = flat(tree)
+    expect(out).toContain('1/4')
+    expect(out).not.toContain('Marvin · idle')
+    expect(buttons(tree).map(b => b.props?.key)).toContain('marvin-agents')
+  }
+  await $.tool.call({ tool: PROGRESS, closed: ['AOS-2', 'AOS-3', 'AOS-4'], finished: true } as never)
+  for (const surface of SURFACES) {
+    const out = flat(await drawn($, surface, BAND))
+    expect(out).toContain('Marvin · idle')
+    expect(out).toContain('last: Details view ✓ 4/4')
+    // Its Details is the last epic's summary: every task checked, the epic done.
+    const details = flat(await drawn($, surface, TASKS()))
+    expect(details).toContain('Epic done')
+    expect(details).toMatch(/4 done/)
+  }
+  // A new epic brings the live row back.
+  await $.tool.call({ tool: PROGRESS, epic: 'Next epic', tasks: [{ key: 'AOS-9', title: 'Next', after: [] }] } as never)
+  for (const surface of SURFACES) expect(flat(await drawn($, surface, BAND))).toContain('0/1')
 })

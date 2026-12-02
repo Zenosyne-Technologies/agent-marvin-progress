@@ -5,12 +5,13 @@
 ### Added
 - A **Details** button on the band opens the tasks behind its `x/y`: a header with the count, a bar segment per task and the counts by state, then one row per planned task with its state icon (done checked, running, waiting), key, title, size chip and persona in its tier's colour; a running task adds its gate, round and the live run's step bar and note. Desktop draws it, the terminal and mobile show it as text.
 - `/marvin-tasks` toggles the same view (`/marvin-tasks open` opens it). It opens with a dialog's manners (it takes the keys, `Esc` closes it): the hooks API has no true modal.
+- In a Marvin session the band is always shown: with nothing in play (before the first report, or once an epic finished and nothing still runs) it is one quiet idle row, the resting conductor crab, `Marvin · idle`, the epic last finished (`last: <epic> ✓ 6/6`) and Details, whose view shows an idle card or that epic's summary. Without Marvin the band still shows only while there is progress.
 
 ### Changed
 - Beside the band's crab, `×N` counts only what is still in play: the runs going now plus the open tasks no run is on. Closed tasks and finished runs drop off the band, crab included; `x/y` stays the overall measure. Closed tasks stay in the Details view, checked and faded.
 
 ### Removed
-- The band's `✕`. The band now shows whenever the session has progress and leaves only when there is none; a finished epic keeps its `Done` row until a new flow, and Claude Code's own `[-]` still collapses the band. A dismissal stored by 0.2.x is ignored.
+- The band's `✕`. Nothing hides the band while there is progress (in a Marvin session it never leaves; elsewhere it leaves when there is no progress, a finished epic keeping its `Done` row until a new flow), and Claude Code's own `[-]` still collapses it. A dismissal stored by 0.2.x is ignored.
 
 ## [0.2.1] — 2026-12-01
 

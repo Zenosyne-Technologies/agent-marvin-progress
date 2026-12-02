@@ -62,6 +62,10 @@ export type BandModel = {
   isWorking: boolean
   /** The crab the row draws: the newest running run's, else the main session's conductor. */
   avatar: Avatar
+  /** A Marvin session with nothing in play: the quiet `Marvin · idle` row. */
+  isIdle: boolean
+  /** On the idle row: the epic this session last finished, `Epic ✓ 6/6`; '' when none. */
+  last: string
 }
 
 type Fit = { title: string; label: string }
@@ -197,12 +201,42 @@ const bandAvatar = (list: readonly AgentRun[]): Avatar => {
 export const liveRuns = (list: readonly AgentRun[], f: Flow | null): AgentRun[] =>
   list.filter(a => a.status === 'running' && !(a.link && f?.closed.includes(a.link.key)))
 
-/** The row's content, or null when this mod has nothing to show. */
+/** `Epic ✓ 6/6`: a finished flow as the idle row names it. */
+export const lastLabel = (f: Flow): string => {
+  const name = f.epic || f.milestone || ''
+  const total = totalOf(f)
+  return [name, `✓${total ? ` ${f.done}/${total}` : ''}`].filter(Boolean).join(' ')
+}
+
+/** The idle row: the resting conductor, and the epic last finished when there is one. */
+const idleModel = (f: Flow | null): BandModel => ({
+  milestone: '',
+  epic: '',
+  label: '',
+  ratio: 0,
+  reach: 0,
+  total: 0,
+  hasBar: false,
+  isFinished: false,
+  active: '',
+  crew: 0,
+  isWorking: false,
+  avatar: bandAvatar([]),
+  isIdle: true,
+  last: f?.isFinished ? lastLabel(f) : '',
+})
+
+/**
+ * The row's content, or null when this mod has nothing to show. A Marvin session always has
+ * a row: with nothing in play (no flow yet, or the epic finished and nothing still running)
+ * it is the idle row. Anywhere else the band shows only while there is progress.
+ */
 export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: boolean, pending: number): BandModel | null {
   const states = isMarvin ? taskStates(list, f) : []
   const active = activeTask(list, states)
   const activeText = active ? taskLabel(list, active) : pending > 0 ? `${pending} ${tr().dispatching}` : ''
-  if (!f && !(isMarvin && (activeText || pending > 0))) return null
+  if (!f && !(isMarvin && (activeText || pending > 0))) return isMarvin ? idleModel(null) : null
+  if (isMarvin && f?.isFinished && !activeText) return idleModel(f)
   const total = f ? totalOf(f) : 0
   const inFlight = states.filter(s => s.status === 'running').length + pending
   // Only what is in play sits beside the crab: closed tasks and finished runs drop off the band.
@@ -222,7 +256,28 @@ export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: b
     crew: live.length + open,
     isWorking: live.length > 0,
     avatar: bandAvatar(live),
+    isIdle: false,
+    last: '',
   }
+}
+
+// The idle row on the desktop: the resting crab, `Marvin · idle`, and the epic last finished.
+export const idleSvg = (m: BandModel, word: string, last: string, maxW: number): { svg: string; width: number } => {
+  const rtl = isRtl()
+  const wordX = CRAB_W + 8
+  const wordW = textWidth(word, 13)
+  const lastX = wordX + wordW + 12
+  const room = Math.max(0, maxW - lastX - 4)
+  const lastText = last && room > 40 ? fitText(last, 12.5, room) : ''
+  const W = Math.ceil(lastText ? lastX + textWidth(lastText, 12.5) + 4 : wordX + wordW + 4)
+  const at = (x: number) => (rtl ? `x="${W - x}" direction="rtl" text-anchor="start"` : `x="${x}"`)
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+<style>.m{fill:#6b6b68}.f{fill:#9a9a96}@media (prefers-color-scheme: dark){.m{fill:#a8a8a4}.f{fill:#7d7d79}}</style>
+${CRAB_CSS}${crab(rtl ? W - CRAB_BOX * 0.8 : 0, 0, m.avatar, false, false, 0.8, rtl)}
+<text class="m" ${at(wordX)} y="${H / 2 + 4.5}" font-family="${FONT}" font-size="13" font-weight="500" data-idle="1">${xml(word)}</text>
+${lastText ? `<text class="f" ${at(lastX)} y="${H / 2 + 4.5}" font-family="${FONT}" font-size="12.5">${xml(lastText)}</text>` : ''}
+</svg>`
+  return { svg, width: W }
 }
 
 /** One row of the 2.1.330+ band as `AbovePromptList` hands it: whose it is (and its tree, carried as given). */
@@ -298,10 +353,50 @@ export function registerBand(on: On): void {
 
     // The terminal's element table is completed with an `Svg` that draws nothing: test the surface too.
     const ui = $.ui.resolve(e)
+    // About 8 CSS px a column; the count, Details and their gaps take the rest.
+    const px = Math.max(100, Math.min(1600, room * 8 - 56 - detailsCells() * 8 - 16))
+
+    // Idle: one quiet row, the resting crab, `Marvin · idle`, the epic last finished, Details.
+    if (m.isIdle) {
+      const s = tr()
+      const word = `${s.marvin} · ${s.tasks.idle}`
+      const last = m.last ? `${s.tasks.last}: ${m.last}` : ''
+      if (e.surface !== 'terminal' && 'Svg' in ui) {
+        const { Svg } = ui
+        const idle = idleSvg(m, word, last, px)
+        return (
+          <Box flexDirection="row" alignItems="center">
+            <Box key="marvin-segment" flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center" gap={1} flexShrink={1}>
+              <Svg source={idle.svg} alt={[word, last].filter(Boolean).join(', ')} width={idle.width} height={H} />
+              {details}
+              {fleetButton}
+            </Box>
+            {under}
+          </Box>
+        )
+      }
+      return (
+        <Box flexDirection="row">
+          <Box key="marvin-segment" flexDirection="row" gap={1} flexShrink={1}>
+            <Text color={m.avatar.color} dimColor>
+              {glyphOf(m.avatar.costume)}
+            </Text>
+            <Text dimColor>{word}</Text>
+            {last ? (
+              <Text dimColor wrap="truncate-end">
+                {`· ${last}`}
+              </Text>
+            ) : null}
+            {details}
+            {fleetButton}
+          </Box>
+          {under}
+        </Box>
+      )
+    }
+
     if (e.surface !== 'terminal' && 'Svg' in ui) {
       const { Svg } = ui
-      // About 8 CSS px a column; the count, Details and their gaps take the rest.
-      const px = Math.max(100, Math.min(1600, room * 8 - 56 - detailsCells() * 8 - 16))
       const fit = options.find(o => svgNeed(m, o) <= px) ?? options.at(-1) ?? { title: '', label: '' }
       const alt = [fit.title, fit.label, m.active].filter(Boolean).join(', ')
       return (
