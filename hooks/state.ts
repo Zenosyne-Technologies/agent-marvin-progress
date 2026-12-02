@@ -49,6 +49,7 @@ const STRINGS = {
       noSteps: 'not reported', support: 'support',
     },
     tasks: {
+      idle: 'idle', last: 'last', idleHint: 'Nothing in progress. The next plan shows here.',
       pane: 'Tasks', details: 'Details', done: 'done', running: 'running', waiting: 'waiting', failed: 'failed', after: 'after',
       unplanned: 'Not in the plan', empty: 'No tasks reported yet.', finished: 'Epic done', opened: 'Tasks view opened.', closed: 'Tasks view closed.',
       none: 'No progress in this session yet.',
@@ -75,6 +76,7 @@ const STRINGS = {
       noSteps: 'не сообщались', support: 'поддержка',
     },
     tasks: {
+      idle: 'ожидание', last: 'последний', idleHint: 'Сейчас ничего не идёт. Следующий план появится здесь.',
       pane: 'Задачи', details: 'Подробнее', done: 'готово', running: 'в работе', waiting: 'ждут', failed: 'сбой', after: 'после',
       unplanned: 'Вне плана', empty: 'Задач пока нет.', finished: 'Эпик готов', opened: 'Список задач открыт.', closed: 'Список задач закрыт.',
       none: 'В этой сессии прогресса пока нет.',
@@ -101,6 +103,7 @@ const STRINGS = {
       noSteps: 'לא דווחו', support: 'תמיכה',
     },
     tasks: {
+      idle: 'במנוחה', last: 'אחרון', idleHint: 'אין עבודה פעילה. התוכנית הבאה תופיע כאן.',
       pane: 'משימות', details: 'פרטים', done: 'הושלמו', running: 'בעבודה', waiting: 'ממתינות', failed: 'נכשלה', after: 'אחרי',
       unplanned: 'מחוץ לתוכנית', empty: 'עדיין לא דווחו משימות.', finished: 'האפיק הושלם', opened: 'רשימת המשימות נפתחה.', closed: 'רשימת המשימות נסגרה.',
       none: 'עדיין אין התקדמות בסשן הזה.',

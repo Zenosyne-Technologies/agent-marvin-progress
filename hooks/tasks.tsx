@@ -2,8 +2,9 @@ import { atom, read } from 'claude-code'
 import type { Elements, EngineInterface, On } from 'claude-code'
 
 import type { AgentRun, Flow, Gate, PlannedTask } from '../types'
-import { tierColor } from './avatar'
-import { FONT, PANE_CSS, cells, ctxBar, endText, fitText, mx, startText, textWidth, xml } from './draw'
+import { resolveAvatar, tierColor } from './avatar'
+import { glyphOf } from './costumes'
+import { CRAB_SCALE, FONT, PANE_CSS, cells, crab, crabWidth, svg as crabSvg, ctxBar, endText, fitText, mx, startText, textWidth, xml } from './draw'
 import { flowLabel, flowTitle, roundLabel, taskStates, totalOf } from './flow'
 import { bare, personaName } from './pane-svg'
 import { tierOf } from './registry'
@@ -333,10 +334,32 @@ export function registerTasks(on: On): void {
     const s = tr().tasks
     // Read while drawing, so a new publish of marvin's registry (tiers) draws the view again.
     await refreshRegistry($)
-    const m = tasksModel(await read($, flow), await read($, agents), (await read($, session)).isMarvin === true)
+    const isMarvin = (await read($, session)).isMarvin === true
+    const m = tasksModel(await read($, flow), await read($, agents), isMarvin)
     const ui = $.ui.resolve(e)
     const { Box, Text } = ui
-    if (!m) return <Text dimColor>{s.none}</Text>
+    if (!m) {
+      if (!isMarvin) return <Text dimColor>{s.none}</Text>
+      // A Marvin session with nothing reported yet: the idle card, as the band's idle row.
+      const conductor = resolveAvatar('', 'orchestrator', currentRegistry())
+      const word = `${tr().marvin} · ${s.idle}`
+      if (e.surface === 'desktop' && 'Svg' in ui) {
+        const { Svg } = ui
+        const W = Math.max(260, Math.min(900, (e.props.bodyColumns || 60) * 8 - 8))
+        return <Svg key="tasks-idle" source={idleCardSvg(W, conductor, word, s.idleHint)} alt={`${word}. ${s.idleHint}`} width={W} height={IDLE_H} />
+      }
+      return (
+        <Box flexDirection="column">
+          <Text>
+            <Text color={conductor.color}>{glyphOf(conductor.costume)}</Text>
+            <Text bold>{` ${word}`}</Text>
+          </Text>
+          <Text dimColor wrap="truncate-end">
+            {s.idleHint}
+          </Text>
+        </Box>
+      )
+    }
     const align = isRtl() ? 'flex-end' : undefined
 
     if (e.surface === 'desktop' && 'Svg' in ui) {
@@ -393,6 +416,20 @@ export function registerTasks(on: On): void {
       </Box>
     )
   })
+}
+
+const IDLE_H = 60
+
+/** The Details view's idle card: the resting conductor, `Marvin · idle` and a one-line hint. */
+export function idleCardSvg(W: number, avatar: ReturnType<typeof resolveAvatar>, word: string, hint: string): string {
+  const x = crabWidth(CRAB_SCALE) + 14
+  return crabSvg(
+    W,
+    IDLE_H,
+    `<g data-idle="1">${crab(mx(W, 0, crabWidth(CRAB_SCALE)), 10, avatar, false, false, CRAB_SCALE, isRtl())}
+<text class="t" ${startText(W, x, 26)} font-family="${FONT}" font-size="14" font-weight="600">${xml(word)}</text>
+<text class="s" ${startText(W, x, 45)} font-family="${FONT}" font-size="12">${xml(fitText(hint, 12, W - x))}</text></g>`,
+  )
 }
 
 /** Cells the band's Details button takes, its frame included. */
