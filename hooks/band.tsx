@@ -1,4 +1,4 @@
-import { atom, read, update } from 'claude-code'
+import { atom, read } from 'claude-code'
 import type { On } from 'claude-code'
 
 import type { AgentRun, Flow } from '../types'
@@ -8,7 +8,8 @@ import { CRAB_CSS, glyphOf } from './costumes'
 import { BAR_H, CELL, CRAB_BOX, CRAB_W, FONT, H, cells, crab, fitText, noise, textWidth, xml } from './draw'
 import { fleetLabel, openFleet } from './fleet/pane'
 import { activeTask, flowLabel, ratio, taskLabel, taskStates, totalOf } from './flow'
-import { FLEET_DEFAULT, PANEL_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, togglePane, tr } from './state'
+import { FLEET_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, togglePane, tr } from './state'
+import { detailsCells, toggleTasks } from './tasks'
 
 // The band above the prompt, shared with marvin's open-questions sidebar
 // (progress-panel.md, "Shared band"): this mod's segment first, marvin's questions
@@ -27,10 +28,13 @@ import { FLEET_DEFAULT, PANEL_DEFAULT, currentRegistry, isRtl, refreshRegistry, 
 // drops a band that nests it. Nothing to show means `next(e)` comes back unchanged. In a
 // fleet master the segment also carries `Fleet N epics · done/total · ⚑n blocked` (its press
 // opens the fleet pane), still before the questions segment.
+//
+// Since 0.3.0 the segment has no close: it shows whenever the session has progress (a
+// reported flow, or a Marvin worker's task) and leaves only when there is none. The engine's
+// own `[-]` still collapses the whole band. `Details` opens the tasks behind `x/y` (tasks.tsx).
 
 const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'marvin-progress', key: 'agents' } as const, [])
-const panel = atom({ plugin: 'marvin-progress', key: 'panel' } as const, PANEL_DEFAULT)
 const session = atom({ plugin: 'marvin-progress', key: 'session' } as const, { isMarvin: null })
 const inflight = atom({ plugin: 'marvin-progress', key: 'inflight' } as const, 0)
 const fleet = atom({ plugin: 'marvin-progress', key: 'fleet' } as const, FLEET_DEFAULT)
@@ -170,7 +174,7 @@ ${CRAB_CSS}${crab(rx(W - CRAB_W + 1, CRAB_BOX * 0.8), 0, m.avatar, false, m.isWo
 
 const MIN_BAR = 6
 const termNeed = (m: BandModel, f: Fit): number =>
-  2 + (f.title ? cells(f.title) + 1 : 0) + (m.hasBar ? MIN_BAR + 2 + 1 : 0) + (f.label ? cells(f.label) + 1 : 0) + (m.active ? cells(m.active) + 3 : 0) + cells(`×${m.crew}`) + 3 + 3
+  2 + (f.title ? cells(f.title) + 1 : 0) + (m.hasBar ? MIN_BAR + 2 + 1 : 0) + (f.label ? cells(f.label) + 1 : 0) + (m.active ? cells(m.active) + 3 : 0) + cells(`×${m.crew}`) + 3 + detailsCells() + 1
 
 const barText = (r: number, width: number): string => {
   const filled = Math.round(width * r)
@@ -247,7 +251,7 @@ export function registerBandOrder(on: On): void {
 
 export function registerBand(on: On): void {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (e.props.hasSurvey || (await read($, panel)).isBandDismissed) return next(e)
+    if (e.props.hasSurvey) return next(e)
     // Read while drawing, so a new publish of marvin's registry draws the row again.
     await refreshRegistry($)
     const f = await read($, flow)
@@ -262,7 +266,6 @@ export function registerBand(on: On): void {
 
     const { Box, Text, Button } = $.ui.resolve(e)
     const fleetButton = fl ? <Button key="marvin-fleet" label={fl} plain onPress={() => void openFleet($)} /> : null
-    const dismiss = <Button key="marvin-dismiss" label="✕" plain role="dismiss" onPress={() => update($, panel, p => ({ ...p, isBandDismissed: true }))} />
     const under = beneath ? (
       <Box key="marvin-beneath" flexShrink={0}>
         {beneath}
@@ -273,12 +276,12 @@ export function registerBand(on: On): void {
         <Box flexDirection="row" alignItems="center">
           <Box key="marvin-segment" flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center" gap={1} flexShrink={1}>
             {fleetButton}
-            {dismiss}
           </Box>
           {under}
         </Box>
       )
     }
+    const details = <Button key="marvin-details" label={tr().tasks.details} plain onPress={() => void toggleTasks($)} />
     const crewButton = <Button key="marvin-agents" label={`×${m.crew}`} plain onPress={() => void togglePane($)} />
     const options = fits(m)
 
@@ -286,8 +289,8 @@ export function registerBand(on: On): void {
     const ui = $.ui.resolve(e)
     if (e.surface !== 'terminal' && 'Svg' in ui) {
       const { Svg } = ui
-      // About 8 CSS px a column; the count, the dismiss and their gaps take the rest.
-      const px = Math.max(100, Math.min(1600, room * 8 - 72))
+      // About 8 CSS px a column; the count, Details and their gaps take the rest.
+      const px = Math.max(100, Math.min(1600, room * 8 - 56 - detailsCells() * 8 - 16))
       const fit = options.find(o => svgNeed(m, o) <= px) ?? options.at(-1) ?? { title: '', label: '' }
       const alt = [fit.title, fit.label, m.active].filter(Boolean).join(', ')
       return (
@@ -295,8 +298,8 @@ export function registerBand(on: On): void {
           <Box key="marvin-segment" flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center" gap={1} flexShrink={1}>
             <Svg source={rowSvg(m, fit, px)} alt={alt || tr().marvin} width={px} height={H} />
             {crewButton}
+            {details}
             {fleetButton}
-            {dismiss}
           </Box>
           {under}
         </Box>
@@ -319,8 +322,8 @@ export function registerBand(on: On): void {
             </Text>
           ) : null}
           {crewButton}
+          {details}
           {fleetButton}
-          {dismiss}
         </Box>
         {under}
       </Box>

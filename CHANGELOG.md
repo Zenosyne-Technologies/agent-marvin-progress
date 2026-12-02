@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.0] — 2026-12-02
+
+### Added
+- A **Details** button on the band opens the tasks behind its `x/y`: a header with the count, a bar segment per task and the counts by state, then one row per planned task with its state icon (done checked, running, waiting), key, title, size chip and persona in its tier's colour; a running task adds its gate, round and the live run's step bar and note. Desktop draws it, the terminal and mobile show it as text.
+- `/marvin-tasks` toggles the same view (`/marvin-tasks open` opens it). It opens with a dialog's manners (it takes the keys, `Esc` closes it): the hooks API has no true modal.
+
+### Removed
+- The band's `✕`. The band now shows whenever the session has progress and leaves only when there is none; a finished epic keeps its `Done` row until a new flow, and Claude Code's own `[-]` still collapses the band. A dismissal stored by 0.2.x is ignored.
+
 ## [0.2.1] — 2026-12-01
 
 ### Changed
