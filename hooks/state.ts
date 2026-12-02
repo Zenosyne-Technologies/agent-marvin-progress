@@ -35,7 +35,7 @@ const STRINGS = {
     running: 'Running', finished: 'Done', planned: 'Planned', empty: 'No subagents yet.', round: 'round',
     failed: 'error', after: 'after', tokensWord: 'tokens', agentsCount: 'agents', isRunning: 'running',
     isFinished: 'finished', isPlanned: 'planned', opened: 'Agents panel opened.', closed: 'Agents panel closed.',
-    done: 'Done', ctx: 'ctx', unlinked: 'unlinked', isClosed: 'closed', rung: 'rung', verdict: 'verdict',
+    done: 'Done', ctx: 'ctx', unlinked: 'unlinked', unassigned: 'unassigned', isClosed: 'closed', rung: 'rung', verdict: 'verdict',
     dispatching: 'dispatching', marvin: 'Marvin',
     fleet: {
       pane: 'Fleet', thisSession: 'This session', epics: 'epics', blocked: 'blocked', waiting: 'waiting for you', working: 'working',
@@ -63,7 +63,7 @@ const STRINGS = {
     running: 'Работают', finished: 'Готово', planned: 'Запланированы', empty: 'Субагентов пока нет.', round: 'раунд',
     failed: 'ошибка', after: 'после', tokensWord: 'токенов', agentsCount: 'агентов', isRunning: 'работает',
     isFinished: 'завершён', isPlanned: 'запланирована', opened: 'Панель агентов открыта.', closed: 'Панель агентов закрыта.',
-    done: 'Готово', ctx: 'ctx', unlinked: 'без пути', isClosed: 'закрыта', rung: 'ступень', verdict: 'вердикт',
+    done: 'Готово', ctx: 'ctx', unlinked: 'без пути', unassigned: 'не назначена', isClosed: 'закрыта', rung: 'ступень', verdict: 'вердикт',
     dispatching: 'запуск', marvin: 'Marvin',
     fleet: {
       pane: 'Флот', thisSession: 'Эта сессия', epics: 'эпиков', blocked: 'ждут', waiting: 'ждёт вас', working: 'работает',
@@ -91,7 +91,7 @@ const STRINGS = {
     running: 'פועלים', finished: 'הסתיימו', planned: 'מתוכננים', empty: 'עדיין אין סוכנים.', round: 'סבב',
     failed: 'שגיאה', after: 'אחרי', tokensWord: 'טוקנים', agentsCount: 'סוכנים', isRunning: 'פועל',
     isFinished: 'הסתיים', isPlanned: 'מתוכנן', opened: 'חלונית הסוכנים נפתחה.', closed: 'חלונית הסוכנים נסגרה.',
-    done: 'הושלם', ctx: 'הקשר', unlinked: 'ללא נתיב', isClosed: 'נסגרה', rung: 'שלב', verdict: 'פסיקה',
+    done: 'הושלם', ctx: 'הקשר', unlinked: 'ללא נתיב', unassigned: 'לא שובצה', isClosed: 'נסגרה', rung: 'שלב', verdict: 'פסיקה',
     dispatching: 'משגר', marvin: 'Marvin',
     fleet: {
       pane: 'צי', thisSession: 'הסשן הזה', epics: 'אפיקים', blocked: 'חסומים', waiting: 'ממתין לך', working: 'עובד',
