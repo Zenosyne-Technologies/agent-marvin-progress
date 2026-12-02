@@ -95,8 +95,11 @@ export type Panel = {
   isCompact: boolean
   isDoneCollapsed: boolean
   autoOpenedFor: string
-  /** The band's ✕ hides it until the next `progress` call or Marvin dispatch. */
-  isBandDismissed: boolean
+  /**
+   * Written by 0.1.x–0.2.x, whose band had a ✕ that hid it. Since 0.3.0 the band has no
+   * close and nothing reads this: a session that stored `true` shows its band again.
+   */
+  isBandDismissed?: boolean
   /** The runs whose detail card is open, by run id (absent in state written before v0.2.0). */
   openRuns?: string[]
 }
