@@ -310,7 +310,10 @@ export async function writeSnapshotTo($: EngineInterface, w: Writer, s: Snapshot
       w.lastWrite = await $.clock.now()
       w.isPending = false
       await flushTo($, w)
-    })()
+    })().catch(() => {
+      // Unloaded, or the clock refused: the next change writes again.
+      w.isPending = false
+    })
   })
 }
 

@@ -12,6 +12,7 @@ import { mergeFlow } from './flow'
 import type { ProgressInput } from './flow'
 import { registerPane } from './pane'
 import { registerTasks } from './tasks'
+import { offerWidget, registerWidget } from './widget'
 import { costOf, loadRates } from './pricing'
 import { gateOf, knownLists, ownRunPath } from './runpath'
 import { PRICING_DEFAULT, autoOpen, detectLang, marvinSession, openPane, refreshRegistry, setLang, togglePane, tr } from './state'
@@ -47,7 +48,7 @@ async function warmRates($: EngineInterface, isSessionStart = false): Promise<Pr
   if (isReading) return known
   if (!isSessionStart && known.isLoaded && (known.rates.length > 0 || known.isRetried)) return known
   isReading = true
-  void readRates($, known.isLoaded && !isSessionStart)
+  void readRates($, known.isLoaded && !isSessionStart).catch(() => undefined)
   return known
 }
 
@@ -91,6 +92,8 @@ export const register: Register = (on, options) => {
     void warmRates($, true)
     await refreshRegistry($)
     await marvinSession($)
+    // The desktop app's widget seat: the Marvin glance, once per session (nothing on a terminal).
+    await offerWidget($)
     await $.tool.register({
       name: 'progress',
       description: PROGRESS_DESCRIPTION,
@@ -160,14 +163,15 @@ export const register: Register = (on, options) => {
         if (!list.some(a => a.status === 'running')) return
         const at = await $.clock.now()
         await update($, now, () => at)
-      })()
+        // A tick that lands as the module unloads (a reload, the session's end) has nothing to tell.
+      })().catch(() => undefined)
     })
     // The fleet view: this session's status file, then (in a master) its children's.
     // Not awaited: a git call or a slow disk must not hold the session start.
     void (async () => {
       await startWriter($)
       await startReader($)
-    })()
+    })().catch(() => undefined)
     return started
   })
 
@@ -361,6 +365,7 @@ export const register: Register = (on, options) => {
 
   registerPane(on)
   registerTasks(on)
+  registerWidget(on)
   registerFleetPane(on)
   registerBand(on)
   registerBandOrder(on)
