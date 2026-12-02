@@ -1,5 +1,5 @@
 import { atom, read } from 'claude-code'
-import type { On } from 'claude-code'
+import type { On, RenderElement } from 'claude-code'
 
 import type { AgentRun, Flow } from '../types'
 import { resolveAvatar } from './avatar'
@@ -9,7 +9,7 @@ import { BAR_H, CELL, CRAB_BOX, CRAB_W, FONT, H, cells, crab, fitText, noise, te
 import { fleetLabel, openFleet } from './fleet/pane'
 import { activeTask, flowLabel, ratio, taskLabel, taskStates, totalOf } from './flow'
 import { FLEET_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, togglePane, tr } from './state'
-import { detailsCells, toggleTasks } from './tasks'
+import { bodyModel, bodySvg, bodyText, idleBodySvg, isBandOpen, toggleBand, toggleCells } from './tasks'
 
 // The band above the prompt, shared with marvin's open-questions sidebar
 // (progress-panel.md, "Shared band"): this mod's segment first, marvin's questions
@@ -182,7 +182,7 @@ ${CRAB_CSS}${crab(rx(W - CRAB_W + 1, CRAB_BOX * 0.8), 0, m.avatar, false, m.isWo
 
 const MIN_BAR = 6
 const termNeed = (m: BandModel, f: Fit): number =>
-  2 + (f.title ? cells(f.title) + 1 : 0) + (m.hasBar ? MIN_BAR + 2 + 1 : 0) + (f.label ? cells(f.label) + 1 : 0) + (m.active ? cells(m.active) + 3 : 0) + cells(`×${m.crew}`) + 3 + detailsCells() + 1
+  2 + (f.title ? cells(f.title) + 1 : 0) + (m.hasBar ? MIN_BAR + 2 + 1 : 0) + (f.label ? cells(f.label) + 1 : 0) + (m.active ? cells(m.active) + 3 : 0) + cells(`×${m.crew}`) + 3 + toggleCells() + 1
 
 const barText = (r: number, width: number): string => {
   const filled = Math.round(width * r)
@@ -269,7 +269,8 @@ export const idleSvg = (m: BandModel, word: string, last: string, maxW: number):
   const lastX = wordX + wordW + 12
   const room = Math.max(0, maxW - lastX - 4)
   const lastText = last && room > 40 ? fitText(last, 12.5, room) : ''
-  const W = Math.ceil(lastText ? lastX + textWidth(lastText, 12.5) + 4 : wordX + wordW + 4)
+  // As wide as the row's room, so Show lands at the band's right end as on the live row.
+  const W = Math.max(Math.ceil(lastText ? lastX + textWidth(lastText, 12.5) + 4 : wordX + wordW + 4), Math.floor(maxW))
   const at = (x: number) => (rtl ? `x="${W - x}" direction="rtl" text-anchor="start"` : `x="${x}"`)
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
 <style>.m{fill:#6b6b68}.f{fill:#9a9a96}@media (prefers-color-scheme: dark){.m{fill:#a8a8a4}.f{fill:#7d7d79}}</style>
@@ -347,36 +348,70 @@ export function registerBand(on: On): void {
         </Box>
       )
     }
-    const details = <Button key="marvin-details" label={tr().tasks.details} plain onPress={() => void toggleTasks($)} />
+    const isOpen = await isBandOpen($)
+    const s = tr()
+    // Show/Hide sits at the right end of the row, as the usage band's does: Show grows the band in
+    // place with the tasks under the row, Hide folds it back. Per session, in `$.state`.
+    const toggle = <Button key="marvin-show" label={isOpen ? s.tasks.hide : s.tasks.show} plain onPress={() => void toggleBand($)} />
     const crewButton = <Button key="marvin-agents" label={`×${m.crew}`} plain onPress={() => void togglePane($)} />
     const options = fits(m)
 
     // The terminal's element table is completed with an `Svg` that draws nothing: test the surface too.
     const ui = $.ui.resolve(e)
-    // About 8 CSS px a column; the count, Details and their gaps take the rest.
-    const px = Math.max(100, Math.min(1600, room * 8 - 56 - detailsCells() * 8 - 16))
+    const isDrawn = e.surface !== 'terminal' && 'Svg' in ui
+    // About 8 CSS px a column; the count, Show/Hide and their gaps take the rest.
+    const px = Math.max(100, Math.min(1600, room * 8 - 56 - toggleCells() * 8 - 16))
 
-    // Idle: one quiet row, the resting crab, `Marvin · idle`, the epic last finished, Details.
-    if (m.isIdle) {
-      const s = tr()
-      const word = `${s.marvin} · ${s.tasks.idle}`
-      const last = m.last ? `${s.tasks.last}: ${m.last}` : ''
-      if (e.surface !== 'terminal' && 'Svg' in ui) {
+    // The body under the row, while shown: the tasks (or the last epic's summary, or the idle card).
+    const body = async () => {
+      if (!isOpen) return null
+      const tm = await bodyModel($)
+      if (isDrawn && 'Svg' in ui) {
         const { Svg } = ui
-        const idle = idleSvg(m, word, last, px)
+        const W = Math.max(260, Math.min(1600, (e.props.bodyColumns || 100) * 8 - 8))
+        const b = tm ? bodySvg(W, tm) : idleBodySvg(W)
+        const alt = tm ? `${tm.title}: ${tm.label}, ${tm.counts.done} ${s.tasks.done}, ${tm.counts.running} ${s.tasks.running}, ${tm.counts.waiting} ${s.tasks.waiting}` : s.tasks.idleHint
+        // Keyed on a Box: a drawn Svg keeps no key of its own.
         return (
-          <Box flexDirection="row" alignItems="center">
-            <Box key="marvin-segment" flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center" gap={1} flexShrink={1}>
-              <Svg source={idle.svg} alt={[word, last].filter(Boolean).join(', ')} width={idle.width} height={H} />
-              {details}
-              {fleetButton}
-            </Box>
-            {under}
+          <Box key="marvin-body" flexDirection="column">
+            <Svg source={b.svg} alt={alt} width={W} height={b.height} />
           </Box>
         )
       }
-      return (
-        <Box flexDirection="row">
+      return bodyText(ui as Parameters<typeof bodyText>[0], tm, Math.max(4, Math.min(10, (e.props.maxRows || 10) - 2)))
+    }
+    const grown = async (row: RenderElement): Promise<RenderElement> => {
+      const b = await body()
+      return b ? (
+        <Box flexDirection="column">
+          {row}
+          {b}
+        </Box>
+      ) : (
+        row
+      )
+    }
+
+    // Idle: one quiet row, the resting crab, `Marvin · idle`, the epic last finished, Show.
+    if (m.isIdle) {
+      const word = `${s.marvin} · ${s.tasks.idle}`
+      const last = m.last ? `${s.tasks.last}: ${m.last}` : ''
+      if (isDrawn && 'Svg' in ui) {
+        const { Svg } = ui
+        const idle = idleSvg(m, word, last, px)
+        return grown(
+          <Box key="marvin-row" flexDirection="row" alignItems="center">
+            <Box key="marvin-segment" flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center" gap={1} flexShrink={1}>
+              <Svg source={idle.svg} alt={[word, last].filter(Boolean).join(', ')} width={idle.width} height={H} />
+              {fleetButton}
+              {toggle}
+            </Box>
+            {under}
+          </Box>,
+        )
+      }
+      return grown(
+        <Box key="marvin-row" flexDirection="row">
           <Box key="marvin-segment" flexDirection="row" gap={1} flexShrink={1}>
             <Text color={m.avatar.color} dimColor>
               {glyphOf(m.avatar.costume)}
@@ -387,36 +422,36 @@ export function registerBand(on: On): void {
                 {`· ${last}`}
               </Text>
             ) : null}
-            {details}
             {fleetButton}
+            {toggle}
           </Box>
           {under}
-        </Box>
+        </Box>,
       )
     }
 
-    if (e.surface !== 'terminal' && 'Svg' in ui) {
+    if (isDrawn && 'Svg' in ui) {
       const { Svg } = ui
       const fit = options.find(o => svgNeed(m, o) <= px) ?? options.at(-1) ?? { title: '', label: '' }
       const alt = [fit.title, fit.label, m.active].filter(Boolean).join(', ')
-      return (
-        <Box flexDirection="row" alignItems="center">
+      return grown(
+        <Box key="marvin-row" flexDirection="row" alignItems="center">
           <Box key="marvin-segment" flexDirection={isRtl() ? 'row-reverse' : 'row'} alignItems="center" gap={1} flexShrink={1}>
-            <Svg source={rowSvg(m, fit, px)} alt={alt || tr().marvin} width={px} height={H} />
+            <Svg source={rowSvg(m, fit, px)} alt={alt || s.marvin} width={px} height={H} />
             {crewButton}
-            {details}
             {fleetButton}
+            {toggle}
           </Box>
           {under}
-        </Box>
+        </Box>,
       )
     }
 
     const fit = options.find(o => termNeed(m, o) <= room) ?? options.at(-1) ?? { title: '', label: '' }
     const barW = Math.max(MIN_BAR, Math.min(30, room - termNeed(m, fit) + MIN_BAR))
     const color = m.isFinished ? DONE : ACCENT
-    return (
-      <Box flexDirection="row">
+    return grown(
+      <Box key="marvin-row" flexDirection="row">
         <Box key="marvin-segment" flexDirection="row" gap={1} flexShrink={1}>
           <Text color={m.avatar.color}>{glyphOf(m.avatar.costume)}</Text>
           {fit.title ? <Text wrap="truncate-end">{fit.title}</Text> : null}
@@ -428,11 +463,11 @@ export function registerBand(on: On): void {
             </Text>
           ) : null}
           {crewButton}
-          {details}
           {fleetButton}
+          {toggle}
         </Box>
         {under}
-      </Box>
+      </Box>,
     )
   })
 }

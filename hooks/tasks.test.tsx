@@ -5,8 +5,9 @@ import type { Engine } from 'claude-code/testing'
 import type { AgentRun, Flow } from '../types'
 import { tasksModel } from './tasks'
 
-// 0.3.0: the band has no close, shows whenever the session has progress, and its Details
-// button opens the tasks behind its `x/y`, each with its state, size, persona and live steps.
+// 0.3.0: the band has no close and shows whenever the session has progress (always, in a
+// Marvin session). 0.3.1: Show at the row's right end grows the band in place with the tasks
+// behind its `x/y` under the row, the usage band's way; Hide folds it. No pane any more.
 
 const PLUGIN = 'marvin-progress'
 const PROGRESS = 'mcp__marvin-progress__progress'
@@ -15,8 +16,8 @@ const START = Date.parse('2026-12-02T10:00:00Z')
 const S = '20261202T100000Z-0b6f2d1e-aaaa-bbbb-cccc-0123456789ab'
 const brief = (key: string, persona: string) => `Do the work.\nRun report: ./.marvin/runs/${S}/${key}/20261202T100000Z-${persona}.md`
 const BAND = { component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 4, bodyColumns: 140, scroll: { offset: 0, bodyRows: 4 }, view: {} } } as const
-const TASKS = (cols = 70) =>
-  ({ component: 'Pane', requestId: 'marvin-tasks', props: { title: 'Tasks', isFocused: false, bodyColumns: cols, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} } }) as const
+const OLD_PANE = { component: 'Pane', requestId: 'marvin-tasks', props: { title: 'Tasks', isFocused: false, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} } } as const
+const TALL = { ...BAND, props: { ...BAND.props, maxRows: 14, scroll: { offset: 0, bodyRows: 14 } } } as const
 const SURFACES = ['terminal', 'desktop', 'mobile'] as const
 
 type Opened = { id: string; focus?: boolean; closeOnEscape?: boolean }
@@ -100,11 +101,31 @@ const buttons = (node: unknown): El[] => {
   const el = node as El
   return [...(el.type === 'Button' ? [el] : []), ...(el.children ?? []).flatMap(buttons)]
 }
+const keyed = (node: unknown, key: string): El | undefined => {
+  if (!node || typeof node !== 'object') return undefined
+  const el = node as El
+  if (el.props?.key === key) return el
+  for (const k of el.children ?? []) {
+    const hit = keyed(k, key)
+    if (hit) return hit
+  }
+  return undefined
+}
 const isEngine = (node: unknown): boolean => !!node && typeof node === 'object' && (node as El).type === 'engine'
 
 const drawn = async ($: Engine, surface: (typeof SURFACES)[number], at: object): Promise<unknown> => {
   const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...at } as never)
   const tree = await ui.drawn()
+  await ui.unmount()
+  return tree
+}
+
+// The band with its body shown: Show pressed, drawn, Hide pressed again (the toggle is per session).
+const expanded = async ($: Engine, surface: (typeof SURFACES)[number], at: object = BAND): Promise<unknown> => {
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...at } as never)
+  await ui.press({ key: 'marvin-show' })
+  const tree = await ui.drawn()
+  await ui.press({ key: 'marvin-show' })
   await ui.unmount()
   return tree
 }
@@ -170,11 +191,11 @@ test('band: only live and planned work beside the crab', async ($, on) => {
     // With nothing live the crab is the orchestrator's conductor, not the closed task's builder.
     if (surface !== 'terminal') expect(out).toMatch(/data-avatar="conductor\//)
   }
-  // The Details view still lists the closed tasks, checked and faded.
-  const details = flat(await drawn($, 'desktop', TASKS()))
-  expect(details).toMatch(/data-state="done">\s*<circle[^<]*\/><path[^<]*\/>\s*<g opacity="0\.5">\s*<text[^>]*>AOS-3</)
-  // A row still in play is not faded.
-  expect(details).toMatch(/data-state="waiting">\s*<circle[^<]*\/>\s*<g>\s*<text[^>]*>AOS-4</)
+  // The band's body still shows the closed tasks, as a faded strip of ticked keys.
+  const body = flat(await expanded($, 'desktop'))
+  expect(body).toMatch(/<g data-state="done" opacity="0\.5">[^]*AOS-1[^]*AOS-2[^]*AOS-3/)
+  // What waits is listed in full strength.
+  expect(body).toMatch(/<g data-state="waiting">[^]*AOS-4/)
 })
 
 test('band: shows for worker steps alone', async ($, on) => {
@@ -184,59 +205,7 @@ test('band: shows for worker steps alone', async ($, on) => {
   for (const surface of SURFACES) {
     const tree = await drawn($, surface, BAND)
     expect(flat(tree)).toContain('AOS-3')
-    expect(buttons(tree).some(b => b.props?.key === 'marvin-details')).toBe(true)
-  }
-})
-
-test('details: button opens the tasks view', async ($, on) => {
-  const w = world(on)
-  await plan($)
-  for (const surface of SURFACES) {
-    const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND } as never)
-    expect((await ui.find({ key: 'marvin-details' }))?.props.label).toBe('Details')
-    await ui.press({ key: 'marvin-details' })
-    const last = w.opened.at(-1)
-    expect(last?.id).toBe('marvin-tasks')
-    // A dialog's manners: it takes the keys and Escape closes it.
-    expect(last?.focus).toBe(true)
-    expect(last?.closeOnEscape).toBe(true)
-    // A second press closes it.
-    await ui.press({ key: 'marvin-details' })
-    expect(w.closed.at(-1)).toBe('marvin-tasks')
-    await ui.unmount()
-  }
-})
-
-test('details: lists the tasks with their states', async ($, on) => {
-  world(on)
-  await plan($)
-  await work($)
-  for (const surface of SURFACES) {
-    const out = flat(await drawn($, surface, TASKS()))
-    // The band's own count, and the counts by state.
-    expect(out).toContain('1/4')
-    expect(out).toMatch(/1 done/)
-    expect(out).toMatch(/2 running/)
-    expect(out).toMatch(/1 waiting/)
-    for (const key of ['AOS-1', 'AOS-2', 'AOS-3', 'AOS-4']) expect(out).toContain(key)
-    expect(out).toContain('Details pane')
-    expect(out).toContain('developer-small · small')
-    // The running task's live step bar and note; the waiting one's blocker.
-    expect(out).toContain('2/5 · wiring the pane')
-    expect(out).toContain('after AOS-3')
-    if (surface === 'desktop') {
-      expect(out).toMatch(/data-state="done"[^]*AOS-1/)
-      expect(out).toContain('data-state="running live"')
-      expect(out).toContain('data-state="running"')
-      expect(out).toContain('data-state="waiting"')
-      expect(out).toContain('>XS<')
-    } else {
-      expect(out).toMatch(/✓ AOS-1/)
-      expect(out).toMatch(/● AOS-3/)
-      expect(out).toMatch(/◐ AOS-2/)
-      expect(out).toMatch(/○ AOS-4/)
-      expect(out).toContain('[m]')
-    }
+    expect(buttons(tree).some(b => b.props?.key === 'marvin-show')).toBe(true)
   }
 })
 
@@ -267,23 +236,6 @@ test('details: model', () => {
   expect(tasksModel(null, list, false)).toBeNull()
 })
 
-test('details: no progress, a quiet line', async ($, on) => {
-  world(on, { isMarvin: false })
-  for (const surface of SURFACES) expect(flat(await drawn($, surface, TASKS()))).toContain('No progress in this session yet.')
-})
-
-test('details: command toggles the view', async ($, on) => {
-  const w = world(on)
-  startable(on)
-  await start($)
-  await plan($)
-  expect((await $.command.run({ command: 'marvin-tasks', args: '' } as never))?.text).toBe('Tasks view opened.')
-  expect(w.opened.at(-1)?.id).toBe('marvin-tasks')
-  expect((await $.command.run({ command: 'marvin-tasks', args: '' } as never))?.text).toBe('Tasks view closed.')
-  expect((await $.command.run({ command: 'marvin-tasks', args: 'open' } as never))?.text).toBe('Tasks view opened.')
-})
-
-// The idle band: a Marvin session always has its row; with nothing in play it rests.
 test('idle: shown with marvin and no progress', async ($, on) => {
   world(on)
   startable(on)
@@ -293,7 +245,7 @@ test('idle: shown with marvin and no progress', async ($, on) => {
     const out = flat(tree)
     expect(out).toContain('Marvin · idle')
     // One quiet row: Details, no crew count, no bar, no last epic yet.
-    expect(buttons(tree).map(b => b.props?.key)).toEqual(['marvin-details'])
+    expect(buttons(tree).map(b => b.props?.key)).toEqual(['marvin-show'])
     expect(out).not.toMatch(/\d+\/\d+/)
     expect(out).not.toContain('last:')
     if (surface !== 'terminal') {
@@ -302,11 +254,11 @@ test('idle: shown with marvin and no progress', async ($, on) => {
       expect(out).toMatch(/data-avatar="conductor\/#[0-9A-Fa-f]{6}\/[a-z]+"/)
     }
   }
-  // Its Details shows the idle card.
+  // Show grows it to the idle card.
   for (const surface of SURFACES) {
-    const out = flat(await drawn($, surface, TASKS()))
-    expect(out).toContain('Marvin · idle')
-    expect(out).toContain('Nothing in progress. The next plan shows here.')
+    const tree = await expanded($, surface)
+    expect(keyed(tree, 'marvin-body')).toBeDefined()
+    expect(flat(tree)).toContain('Nothing in progress. The next plan shows here.')
   }
 })
 
@@ -318,10 +270,6 @@ test('idle: hidden without marvin', async ($, on) => {
     const tree = await drawn($, surface, BAND)
     expect(isEngine(tree) || flat(tree) === '').toBe(true)
   }
-  // The Details view, opened by its command, says there is nothing, with no idle card.
-  const out = flat(await drawn($, 'desktop', TASKS()))
-  expect(out).toContain('No progress in this session yet.')
-  expect(out).not.toContain('Marvin · idle')
 })
 
 test('idle: live on the first report, idle again when the epic finishes', async ($, on) => {
@@ -342,12 +290,138 @@ test('idle: live on the first report, idle again when the epic finishes', async 
     const out = flat(await drawn($, surface, BAND))
     expect(out).toContain('Marvin · idle')
     expect(out).toContain('last: Details view ✓ 4/4')
-    // Its Details is the last epic's summary: every task checked, the epic done.
-    const details = flat(await drawn($, surface, TASKS()))
-    expect(details).toContain('Epic done')
-    expect(details).toMatch(/4 done/)
+    // Show grows it to the last epic's summary: every task ticked, the epic done.
+    const body = flat(await expanded($, surface))
+    expect(body).toMatch(/LAST EPIC/)
+    expect(body).toMatch(/DONE · 4/)
+    for (const key of ['AOS-1', 'AOS-2', 'AOS-3', 'AOS-4']) expect(body).toContain(key)
   }
   // A new epic brings the live row back.
   await $.tool.call({ tool: PROGRESS, epic: 'Next epic', tasks: [{ key: 'AOS-9', title: 'Next', after: [] }] } as never)
   for (const surface of SURFACES) expect(flat(await drawn($, surface, BAND))).toContain('0/1')
+})
+
+test('show: grows the band in place, hide folds it', async ($, on) => {
+  const w = world(on)
+  await plan($)
+  await work($)
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND } as never)
+    // Folded: one row, Show at its right end, no body.
+    let tree = await ui.drawn()
+    expect(keyed(tree, 'marvin-show')?.props?.label).toBe('Show')
+    expect(keyed(tree, 'marvin-body')).toBeUndefined()
+    const row = buttons(tree).map(b => b.props?.key)
+    expect(row.at(-1)).toBe('marvin-show')
+    // Show: the same band, a column of the row and the body under it; the button reads Hide.
+    await ui.press({ key: 'marvin-show' })
+    tree = await ui.drawn()
+    expect(keyed(tree, 'marvin-show')?.props?.label).toBe('Hide')
+    const body = keyed(tree, 'marvin-body')
+    expect(body).toBeDefined()
+    const top = tree as El
+    expect(top.props?.flexDirection).toBe('column')
+    expect(keyed(top.children?.[0], 'marvin-row') ?? (top.children?.[0] as El)?.props?.key).toBeTruthy()
+    // Hide folds it back to the one row.
+    await ui.press({ key: 'marvin-show' })
+    tree = await ui.drawn()
+    expect(keyed(tree, 'marvin-body')).toBeUndefined()
+    expect(keyed(tree, 'marvin-show')?.props?.label).toBe('Show')
+    await ui.unmount()
+  }
+  // Never a pane: nothing was opened.
+  expect(w.opened.map(o => o.id)).not.toContain('marvin-tasks')
+})
+
+test('show: remembered per session in state', async ($, on) => {
+  world(on)
+  await plan($)
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...BAND } as never)
+  await ui.press({ key: 'marvin-show' })
+  await ui.unmount()
+  // A fresh mount (a redraw, another surface) finds the band still shown.
+  for (const surface of SURFACES) expect(keyed(await drawn($, surface, BAND), 'marvin-body')).toBeDefined()
+})
+
+test('show: the body lists the tasks with their states', async ($, on) => {
+  world(on)
+  await plan($)
+  await work($)
+  for (const surface of SURFACES) {
+    const out = flat(await expanded($, surface, TALL))
+    // Small-caps groups: running, up next, done.
+    expect(out).toMatch(/RUNNING · 2/)
+    expect(out).toMatch(/UP NEXT · 1/)
+    expect(out).toMatch(/DONE · 1/)
+    for (const key of ['AOS-1', 'AOS-2', 'AOS-3', 'AOS-4']) expect(out).toContain(key)
+    // The live run's dotted step bar and note; a task between gates shows its gate.
+    expect(out).toContain('2/5 · wiring the pane')
+    expect(out).toContain('developer-small · small')
+    // Desktop and mobile draw the band (row and body); the terminal writes it.
+    if (surface !== 'terminal') {
+      expect(out).toContain('data-state="running live"')
+      expect(out).toContain('data-state="running"')
+      expect(out).toContain('<g data-state="waiting">')
+      expect(out).toMatch(/<g data-state="done" opacity="0\.5">[^]*AOS-1/)
+      // The epic's own count, a dot per task.
+      expect(out).toMatch(/PROGRESS/)
+      expect(out).toContain('>1/4<')
+    } else {
+      expect(out).toMatch(/● AOS-3/)
+      expect(out).toMatch(/◐ AOS-2/)
+      expect(out).toMatch(/○ AOS-4/)
+      expect(out).toMatch(/✓ AOS-1/)
+      expect(out).toContain('●●·')
+    }
+  }
+  // A short band keeps the live task's tile and folds the rest into a count.
+  const short = flat(await expanded($, 'terminal'))
+  expect(short).toMatch(/● AOS-3/)
+  expect(short).toContain('+1 more')
+})
+
+test('show: many tasks stay compact', async ($, on) => {
+  world(on)
+  const tasks = Array.from({ length: 40 }, (_, i) => ({ key: `K-${i}`, title: `Task ${i}`, after: [] }))
+  await $.tool.call({ tool: PROGRESS, epic: 'Big', tasks, closed: tasks.slice(0, 25).map(t => t.key) } as never)
+  for (const surface of SURFACES) {
+    const tree = await expanded($, surface)
+    const out = flat(tree)
+    // Waiting overflow is summarised, the done strip folds the rest into a count.
+    expect(out).toMatch(/\+12 more/)
+    expect(out).toMatch(/DONE · 25/)
+    if (surface !== 'terminal') {
+      const svg = (keyed(tree, 'marvin-body')?.children ?? []).find(c => (c as El).type === 'Svg') as El | undefined
+      expect(Number(svg?.props?.height)).toBeGreaterThan(40)
+      expect(Number(svg?.props?.height)).toBeLessThanOrEqual(170)
+    }
+  }
+})
+
+test('show: the old Details pane is gone', async ($, on) => {
+  const w = world(on)
+  await plan($)
+  for (const surface of SURFACES) {
+    const tree = await drawn($, surface, BAND)
+    expect(keyed(tree, 'marvin-details')).toBeUndefined()
+    expect(buttons(tree).map(b => String(b.props?.label ?? ''))).not.toContain('Details')
+    // No hook draws a tasks pane any more: the engine's own node is all it gets.
+    expect(isEngine(await drawn($, surface, OLD_PANE))).toBe(true)
+  }
+  expect(w.opened.map(o => o.id)).not.toContain('marvin-tasks')
+})
+
+test('show: the command toggles the body', async ($, on) => {
+  const w = world(on)
+  startable(on)
+  await start($)
+  await plan($)
+  expect((await $.command.run({ command: 'marvin-tasks', args: '' } as never))?.text).toBe('Band details shown.')
+  expect(keyed(await drawn($, 'terminal', BAND), 'marvin-body')).toBeDefined()
+  expect((await $.command.run({ command: 'marvin-tasks', args: '' } as never))?.text).toBe('Band details hidden.')
+  expect(keyed(await drawn($, 'terminal', BAND), 'marvin-body')).toBeUndefined()
+  expect((await $.command.run({ command: 'marvin-tasks', args: 'open' } as never))?.text).toBe('Band details shown.')
+  expect((await $.command.run({ command: 'marvin-tasks', args: 'open' } as never))?.text).toBe('Band details shown.')
+  expect(keyed(await drawn($, 'terminal', BAND), 'marvin-body')).toBeDefined()
+  expect(w.opened.map(o => o.id)).not.toContain('marvin-tasks')
 })
