@@ -3,6 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import type { AgentRun, Flow } from '../types'
+import { runKey, runTitle } from './flow'
 import { tasksModel } from './tasks'
 
 // 0.3.0: the band has no close and shows whenever the session has progress (always, in a
@@ -227,10 +228,12 @@ test('details: model', () => {
   // `x/y` is the band's own: closed over the plan (a key closed outside it counts, as the band counts it).
   expect(m?.label).toBe('2/3')
   expect(m?.rows.map(r => [r.key, r.status])).toEqual([['A-1', 'done'], ['A-2', 'running'], ['A-3', 'waiting'], ['X-9', 'done']])
-  expect(m?.counts).toEqual({ done: 2, running: 1, waiting: 1 })
-  // A step count past the total is clamped; a key worked on outside the plan is listed apart.
+  // Running counts the live runs (the agents pane's Running), waiting the open tasks no run is on.
+  expect(m?.counts).toEqual({ done: 2, running: 2, waiting: 1 })
+  // A step count past the total is clamped; a live run on a key outside the plan is a Running row of its own.
   expect(m?.rows[1]?.step).toEqual({ done: 4, total: 4, note: 'n' })
-  expect(m?.extra.map(r => r.key)).toEqual(['Z-5'])
+  expect(m?.live.map(r => r.key)).toEqual(['A-2', 'Z-5'])
+  expect(m?.extra).toEqual([])
   // No flow and no Marvin task: nothing to show.
   expect(tasksModel(null, [], true)).toBeNull()
   expect(tasksModel(null, list, false)).toBeNull()
@@ -350,8 +353,9 @@ test('show: the body lists the tasks with their states', async ($, on) => {
   for (const surface of SURFACES) {
     const out = flat(await expanded($, surface, TALL))
     // Small-caps groups: running, up next, done.
-    expect(out).toMatch(/RUNNING · 2/)
-    expect(out).toMatch(/UP NEXT · 1/)
+    // Running lists the live runs (AOS-3's build); AOS-2, between gates, waits up next, marked in progress.
+    expect(out).toMatch(/RUNNING · 1/)
+    expect(out).toMatch(/UP NEXT · 2/)
     expect(out).toMatch(/DONE · 1/)
     for (const key of ['AOS-1', 'AOS-2', 'AOS-3', 'AOS-4']) expect(out).toContain(key)
     // The live run's dotted step bar and note; a task between gates shows its gate.
@@ -374,10 +378,9 @@ test('show: the body lists the tasks with their states', async ($, on) => {
       expect(out).toContain('●●·')
     }
   }
-  // A short band keeps the live task's tile and folds the rest into a count.
+  // A short band keeps the live run's tile.
   const short = flat(await expanded($, 'terminal'))
   expect(short).toMatch(/● AOS-3/)
-  expect(short).toContain('+1 more')
 })
 
 test('show: many tasks stay compact', async ($, on) => {
@@ -424,4 +427,98 @@ test('show: the command toggles the body', async ($, on) => {
   expect((await $.command.run({ command: 'marvin-tasks', args: 'open' } as never))?.text).toBe('Band details shown.')
   expect(keyed(await drawn($, 'terminal', BAND), 'marvin-body')).toBeDefined()
   expect(w.opened.map(o => o.id)).not.toContain('marvin-tasks')
+})
+
+// --- Which task a run works on (v0.3.2 fix): a run whose brief carried no parseable run path still
+// counts, through the key heading its description; the details' Running is the agents pane's.
+
+test('match: runKey and runTitle', () => {
+  const known = new Set(['AOS-3', 'AOS-351'])
+  expect(runKey({ link: { key: 'AOS-9', persona: 'developer' }, description: 'AOS-3 x' }, known)).toBe('AOS-9') // the run path wins
+  expect(runKey({ description: 'AOS-351 correction a8 final' }, known)).toBe('AOS-351')
+  expect(runKey({ description: '[AOS-3] fix the parser' }, known)).toBe('AOS-3')
+  expect(runKey({ description: 'AOS-3: fix' }, known)).toBe('AOS-3')
+  expect(runKey({ description: 'AOS-30 something' }, known)).toBeUndefined() // another key, not a prefix match
+  expect(runKey({ description: 'AOS-3510 something' }, known)).toBeUndefined()
+  expect(runKey({ description: 'Fix AOS-3 later' }, known)).toBeUndefined() // only a key heading it counts
+  expect(runKey({ description: 'AOS-7 unknown task' }, known)).toBeUndefined() // a key no plan or close reported
+  expect(runKey({ description: '' }, known)).toBeUndefined()
+  expect(runTitle({ description: 'AOS-351 correction a8 final' }, 'AOS-351')).toBe('correction a8 final')
+  expect(runTitle({ description: 'AOS-3: fix' }, 'AOS-3')).toBe('fix')
+  expect(runTitle({ description: 'Tidy fixtures' }, undefined)).toBe('Tidy fixtures')
+})
+
+// A run dispatched with a brief that names no run path: unlinked, its key only in its description.
+const unlinked = ($: Engine, id: string, description: string, type = 'marvin:developer') =>
+  $.agent.spawn({ tool_use_id: id, prompt: 'Do the work. No run path here.', description, subagentType: type, provider: 'engine', parentModel: 'claude-opus-5-5', background: false, fork: false } as never)
+
+const agentsPane = { component: 'Pane', requestId: 'marvin-agents', props: { title: '', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} } } as const
+
+test('match: a run whose description opens with the key is that task running', async ($, on) => {
+  world(on)
+  startable(on)
+  await start($)
+  await plan($)
+  await unlinked($, 't1', 'AOS-3 correction a8 final')
+  await $.tool.call({ tool: STEP, agentId: 'a1', done: 2, total: 6, note: 'Hook implemented, re-running suite' } as never)
+  for (const surface of SURFACES) {
+    const out = flat(await expanded($, surface, TALL))
+    expect(out).toMatch(/RUNNING · 1/)
+    expect(out).toContain('correction a8 final')
+    expect(out).toContain('2/6 · Hook implemented, re-running suite')
+    // AOS-3 is running, so up next holds only AOS-2 and AOS-4.
+    expect(out).toMatch(/UP NEXT · 2/)
+    if (surface !== 'terminal') expect(out).toMatch(/1 running/)
+    // The band's crew counts the run once, not the run and its task: the live run plus AOS-2 and AOS-4.
+    const band = buttons(await drawn($, surface, BAND)).find(b => b.props?.key === 'marvin-agents')
+    expect(band?.props?.label).toBe('×3')
+  }
+  // The agents pane no longer lists AOS-3 as planned while its agent works.
+  const pane = flat(await drawn($, 'terminal', agentsPane))
+  expect(pane).toContain('Planned · 2')
+  expect(pane).not.toMatch(/AOS-3 · Details pane/)
+})
+
+test('match: a run with no key is still running, under its own title', async ($, on) => {
+  world(on)
+  startable(on)
+  await start($)
+  await plan($)
+  await unlinked($, 't1', 'Tidy the fixtures', 'marvin:developer-micro')
+  for (const surface of SURFACES) {
+    const out = flat(await expanded($, surface, TALL))
+    expect(out).toMatch(/RUNNING · 1/)
+    expect(out).toContain('Tidy the fixtures')
+    expect(out).toContain('developer-micro')
+    expect(out).not.toContain('Nothing running')
+    // It works on no planned task: all three open tasks still wait.
+    expect(out).toMatch(/UP NEXT · 3/)
+  }
+})
+
+test('match: two runs on one task are two running rows, one running task', async ($, on) => {
+  world(on)
+  startable(on)
+  await start($)
+  await plan($)
+  await unlinked($, 't1', 'AOS-3 completion review', 'marvin:validator-completion')
+  await unlinked($, 't2', 'AOS-3 security review', 'marvin:validator-security')
+  const m = tasksModel(
+    { milestone: 'M4', epic: 'Details view', closed: ['AOS-1'], done: 1, isFinished: false, tasks: [{ key: 'AOS-3', title: 'Details pane', after: [] }, { key: 'AOS-4', title: 'Release', after: [] }] },
+    [
+      { id: 'a1', agentId: 'a1', type: 'marvin:validator-completion', description: 'AOS-3 completion review', model: 'claude-opus-5-5', status: 'running', startedAt: 0, contextTokens: 0, contextMax: 1, tokens: 0, costUsd: 0, steps: 0, round: 1 },
+      { id: 'a2', agentId: 'a2', type: 'marvin:validator-security', description: 'AOS-3 security review', model: 'claude-opus-5-5', status: 'running', startedAt: 0, contextTokens: 0, contextMax: 1, tokens: 0, costUsd: 0, steps: 0, round: 1 },
+    ],
+    true,
+  )
+  expect(m?.live.map(r => [r.key, r.title])).toEqual([['AOS-3', 'completion review'], ['AOS-3', 'security review']])
+  expect(m?.rows.find(r => r.key === 'AOS-3')?.isLive).toBe(true)
+  expect(m?.counts).toEqual({ done: 1, running: 2, waiting: 1 })
+  for (const surface of SURFACES) {
+    const out = flat(await expanded($, surface, TALL))
+    expect(out).toMatch(/RUNNING · 2/)
+    expect(out).toContain('completion review')
+    expect(out).toContain('security review')
+    expect(out).toMatch(/UP NEXT · 2/) // AOS-2 and AOS-4; AOS-3 is running
+  }
 })

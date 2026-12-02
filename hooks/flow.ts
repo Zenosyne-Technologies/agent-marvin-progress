@@ -115,6 +115,32 @@ export async function isMarvinSession($: EngineInterface): Promise<boolean> {
 }
 
 // ---------------------------------------------------------------------------
+// Which task a run works on. A Marvin worker names it in its own run path (`link.key`); a run
+// whose brief carried no parseable path (unlinked, or a dispatch outside the run-state hooks)
+// still names it where the orchestrator writes it, at the head of the dispatch description
+// ("AOS-351 correction a8 final"). That key counts only when the plan or a close reported it.
+
+const KEY_HEAD = /^[^A-Za-z0-9]*([A-Za-z][A-Za-z0-9_]*-[0-9]+)(?![A-Za-z0-9_-])/
+
+/** The task keys a flow knows: the planned ones and those reported closed. */
+export const knownKeys = (f: Flow | null): ReadonlySet<string> => new Set([...(f?.tasks.map(t => t.key) ?? []), ...(f?.closed ?? [])])
+
+/** The task a run works on: its run path's key, else a known key heading its description; undefined for neither. */
+export function runKey(a: Pick<AgentRun, 'link' | 'description'>, known: ReadonlySet<string>): string | undefined {
+  if (a.link?.key) return a.link.key
+  const m = KEY_HEAD.exec(a.description ?? '')
+  return m?.[1] && known.has(m[1]) ? m[1] : undefined
+}
+
+/** A run's description with the task key it opens with taken off: what this run in particular does. */
+export const runTitle = (a: Pick<AgentRun, 'description'>, key: string | undefined): string => {
+  const d = (a.description ?? '').trim()
+  if (!key) return d
+  const m = KEY_HEAD.exec(d)
+  return m?.[1] === key ? d.slice(m[0].length).replace(/^[\s:·\-–—]+/, '').trim() || d : d
+}
+
+// ---------------------------------------------------------------------------
 // Task states, derived from the runs: approach A (the brief's own run path at spawn,
 // the validator's VERDICT line at turn end). Nothing here reads a run file.
 

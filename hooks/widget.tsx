@@ -5,7 +5,7 @@ import type { AgentRun, Flow } from '../types'
 import { liveRuns, lastLabel } from './band'
 import { resolveAvatar, tierColor } from './avatar'
 import { CRAB_SCALE, FONT, crab, crabWidth, fitText, mx, startText, endText, svg, textWidth, xml } from './draw'
-import { flowLabel, flowTitle } from './flow'
+import { flowLabel, flowTitle, knownKeys, runKey } from './flow'
 import { glyphOf } from './costumes'
 import { bare, personaName } from './pane-svg'
 import { FLEET_DEFAULT, PANEL_DEFAULT, currentRegistry, marvinSession, openPane, refreshRegistry, tierOfRun, tr } from './state'
@@ -55,13 +55,17 @@ type Glance = {
   last: string
   dots: string[]
   running: AgentRun[]
+  /** Each running run's task, by run id, matched as everywhere else (`runKey`). */
+  keyOf: Record<string, string>
 }
 
 export function glanceOf(f: Flow | null, list: readonly AgentRun[]): Glance {
   const live = liveRuns(list, f)
   const isIdle = !f || (f.isFinished && live.length === 0)
-  const dots = f && !isIdle ? f.tasks.slice(0, 24).map(t => (f.closed.includes(t.key) ? GREEN : live.some(a => a.link?.key === t.key) || list.some(a => a.link?.key === t.key) ? ACCENT : '')) : []
-  return { title: f && !isIdle ? flowTitle(f) : '', label: f && !isIdle ? flowLabel(f, tr().done) : '', isIdle, last: f?.isFinished ? lastLabel(f) : '', dots, running: live }
+  const known = knownKeys(f)
+  const dots = f && !isIdle ? f.tasks.slice(0, 24).map(t => (f.closed.includes(t.key) ? GREEN : list.some(a => runKey(a, known) === t.key) ? ACCENT : '')) : []
+  const keyOf = Object.fromEntries(live.map(a => [a.id, runKey(a, known) ?? '']))
+  return { title: f && !isIdle ? flowTitle(f) : '', label: f && !isIdle ? flowLabel(f, tr().done) : '', isIdle, last: f?.isFinished ? lastLabel(f) : '', dots, running: live, keyOf }
 }
 
 const runName = (a: AgentRun): string => (a.link ? `${a.link.persona}` : bare(a.type) || a.description)
@@ -94,7 +98,7 @@ export function widgetSvg(W: number, g: Glance): { svg: string; height: number }
     y += 16
     const color = tierColor(tierOfRun(a))
     const step = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}` : ''
-    const key = a.link?.key ?? ''
+    const key = g.keyOf[a.id] ?? ''
     const right = [key, step].filter(Boolean).join(' · ')
     const rightW = right ? textWidth(right, 11) + 6 : 0
     parts.push(`<g data-agent="${xml(a.id)}"><circle class="live" cx="${mx(W, 4)}" cy="${y - 4}" r="3" fill="${color}"/>
@@ -165,7 +169,7 @@ export function registerWidget(on: On): void {
           )}
           {g.running.slice(0, MAX_AGENTS).map(a => (
             <Text key={`w-${a.id}`} wrap="truncate-end" color={tierColor(tierOfRun(a))}>
-              {`● ${personaName(runName(a), tierOfRun(a))}${a.link ? ` · ${a.link.key}` : ''}${a.stepTotal ? ` · ${a.stepDone ?? 0}/${a.stepTotal}` : ''}`}
+              {`● ${personaName(runName(a), tierOfRun(a))}${g.keyOf[a.id] ? ` · ${g.keyOf[a.id]}` : ''}${a.stepTotal ? ` · ${a.stepDone ?? 0}/${a.stepTotal}` : ''}`}
             </Text>
           ))}
         </Box>
