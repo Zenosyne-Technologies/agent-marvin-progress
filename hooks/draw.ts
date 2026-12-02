@@ -83,20 +83,8 @@ export const elapsed = (a: AgentRun, at: number): number => (a.endedAt ?? Math.m
 
 // --- desktop drawings: each row is one SVG, as the band above the prompt is.
 
-// The pane's backdrop: a dotted grid as tall as the content laid over it; the
-// row SVGs are transparent, so it shows through between their marks.
-export const GRID_STEP = 16
-// A Text or Button row on the desktop is about 20px; the grid errs taller.
+// A Text or Button row on the desktop is about 20px; the detail card is sized in these.
 export const LINE_H = 24
-// The engine refuses an Svg taller than 4096px, so a long grid is stacked from
-// tiles of at most this height; a multiple of GRID_STEP keeps the dots aligned.
-export const GRID_TILE = 4096
-export const gridTiles = (H: number) => Array.from({ length: Math.ceil(H / GRID_TILE) }, (_, i) => Math.min(GRID_TILE, H - i * GRID_TILE))
-export const gridSvg = (W: number, H: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
-<style>.d{fill:#d9d8d4}@media (prefers-color-scheme: dark){.d{fill:#3a3a38}}</style>
-<defs><pattern id="g" width="${GRID_STEP}" height="${GRID_STEP}" patternUnits="userSpaceOnUse"><circle class="d" cx="${GRID_STEP / 2}" cy="${GRID_STEP / 2}" r="1"/></pattern></defs>
-<rect width="${W}" height="${H}" fill="url(#g)"/>
-</svg>`
 
 export const PANE_CSS = `<style>
 .t{fill:#1f1f1f}.s{fill:#6b6b68}.m{fill:#9a9a96}.k{fill:#ecebe8}.ln{stroke:#e4e4e1}.tile{fill:#f4f3f0}
@@ -168,8 +156,59 @@ export const crabWidth = (scale: number): number => Math.round(CRAB_BOX * scale 
 export const rowCrab = (W: number, x: number, y: number, avatar: Avatar, dim = false, isWalking = false): string =>
   crab(mx(W, x, crabWidth(CRAB_SCALE)), y, avatar, dim, isWalking, CRAB_SCALE, isRtl())
 
-export const svg = (W: number, H: number, body: string): string =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${PANE_CSS}${CRAB_CSS}${body}</svg>`
+export const svg = (W: number, H: number, body: string, css = ''): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${PANE_CSS}${CRAB_CSS}${css}${body}</svg>`
+
+// --- tier ink: a tier's colour as text that reads at 4.5:1 or better on the pane, in either scheme.
+// The tier colours are identity (crabs, bars, rules); as 11px text they fall to 3.2-4.3:1, so text
+// takes the same hue, deepened toward black for the light pane and lifted toward white for the dark.
+
+export const PANE_BG = { light: '#f4f3f0', dark: '#262625' } as const
+
+const rgb = (hex: string): [number, number, number] => {
+  const n = parseInt(hex.slice(1), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+const hexOf = ([r, g, b]: readonly number[]): string => '#' + [r, g, b].map(v => Math.round(Math.max(0, Math.min(255, v ?? 0))).toString(16).padStart(2, '0')).join('')
+const luminance = (hex: string): number => {
+  const [r, g, b] = rgb(hex).map(v => {
+    const c = v / 255
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+  })
+  return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0)
+}
+/** WCAG contrast ratio of two `#RRGGBB` colours. */
+export const contrast = (a: string, b: string): number => {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p)
+  return ((x ?? 0) + 0.05) / ((y ?? 0) + 0.05)
+}
+const toward = (hex: string, to: number, t: number): string => hexOf(rgb(hex).map(v => v + (to - v) * t))
+
+/** The tier colour's text inks: the nearest shade of its hue at 4.6:1 on each pane background. */
+export function tierInk(hex: string): { light: string; dark: string } {
+  const safe = /^#[0-9A-Fa-f]{6}$/.test(hex) ? hex : '#888780'
+  let light = safe
+  let dark = safe
+  for (let t = 0.04; t <= 1 && contrast(light, PANE_BG.light) < 4.6; t += 0.04) light = toward(safe, 0, t)
+  for (let t = 0.04; t <= 1 && contrast(dark, PANE_BG.dark) < 4.6; t += 0.04) dark = toward(safe, 255, t)
+  return { light, dark }
+}
+
+/**
+ * A colour's ink class, named after the colour itself: drawings may share one stylesheet (an
+ * inline SVG's style is the document's), so two rows of different tiers never redefine one name.
+ */
+export const inkClass = (hex: string): string => `ink-${(/^#[0-9A-Fa-f]{6}$/.test(hex) ? hex : '#888780').slice(1).toLowerCase()}`
+
+/** The ink rules for the colours a drawing writes text in, each under its `inkClass`. */
+export const inkCss = (colors: readonly string[]): string =>
+  `<style>${[...new Set(colors)]
+    .map(hex => {
+      const k = tierInk(hex)
+      const cls = inkClass(hex)
+      return `.${cls}{fill:${k.light}}@media (prefers-color-scheme: dark){.${cls}{fill:${k.dark}}}`
+    })
+    .join('')}</style>`
 
 export const headerHeight = (title: string): number => (title ? 72 : 44)
 
