@@ -5,7 +5,7 @@ import type { AgentRun, Flow, Gate, PlannedTask } from '../types'
 import { resolveAvatar, tierColor } from './avatar'
 import { glyphOf } from './costumes'
 import { CRAB_SCALE, FONT, PANE_CSS, cells, crab, crabWidth, svg as crabSvg, endText, fitText, mx, startText, textWidth, xml } from './draw'
-import { flowLabel, flowTitle, roundLabel, taskStates, totalOf } from './flow'
+import { flowLabel, flowTitle, knownKeys, roundLabel, runKey, runTitle, taskStates, totalOf } from './flow'
 import { bare, personaName } from './pane-svg'
 import { tierOf } from './registry'
 import { PANEL_DEFAULT, currentRegistry, isRtl, tierOfRun, tr } from './state'
@@ -61,12 +61,16 @@ export type TasksModel = {
   rows: TaskRow[]
   /** Keys worked on that the plan does not name: listed apart, never counted in `x/y`. */
   extra: TaskRow[]
+  /**
+   * The live runs, one row each: the very set the agents pane lists as Running. A run matched to a
+   * task carries its key; one matched to none carries its own title and persona. `counts.running` is their number.
+   */
+  live: TaskRow[]
 }
 
-const runsOf = (list: readonly AgentRun[], key: string): AgentRun[] => list.filter(r => r.link?.key === key)
-
 function rowOf(key: string, planned: PlannedTask | undefined, f: Flow | null, list: readonly AgentRun[], states: ReturnType<typeof taskStates>): TaskRow {
-  const runs = runsOf(list, key)
+  const known = knownKeys(f)
+  const runs = list.filter(r => runKey(r, known) === key)
   const st = states.find(s => s.key === key)
   const isClosed = !!f?.closed.includes(key)
   const status: TaskStatus = isClosed ? 'done' : st || runs.length ? 'running' : 'waiting'
@@ -95,10 +99,33 @@ function rowOf(key: string, planned: PlannedTask | undefined, f: Flow | null, li
   }
 }
 
-/** What the Details view lists, or null when the session has no progress to show. */
+/** One live run as a row of the Running column: its task's key when matched, else its own title. */
+function liveRow(a: AgentRun, f: Flow | null, known: ReadonlySet<string>, states: ReturnType<typeof taskStates>): TaskRow {
+  const key = runKey(a, known)
+  const st = key ? states.find(s => s.key === key) : undefined
+  return {
+    key: key ?? '',
+    title: runTitle(a, key) || f?.tasks.find(t => t.key === key)?.title || '',
+    persona: bare(a.type),
+    tier: tierOfRun(a),
+    after: [],
+    status: 'running',
+    isLive: true,
+    isFailed: false,
+    ...(a.gate ? { gate: a.gate } : {}),
+    round: st ? roundLabel(st) : '',
+    ...(a.stepTotal ? { step: { done: Math.min(a.stepTotal, a.stepDone ?? 0), total: a.stepTotal, ...(a.stepNote ? { note: a.stepNote } : {}) } } : {}),
+  }
+}
+
+/** What the band's details show, or null when the session has no progress to show. */
 export function tasksModel(f: Flow | null, list: readonly AgentRun[], isMarvin: boolean): TasksModel | null {
   const states = isMarvin ? taskStates(list, f) : []
-  if (!f && states.length === 0) return null
+  const known = knownKeys(f)
+  // Live: running, and not on a task reported closed; the agents pane's Running, the band's crew.
+  const liveRuns = list.filter(a => a.status === 'running' && !(f?.closed ?? []).includes(runKey(a, known) ?? ''))
+  // Without a flow, a Marvin session still shows its live runs; anywhere else there is nothing to show.
+  if (!f && states.length === 0 && (!isMarvin || liveRuns.length === 0)) return null
   const planned = f?.tasks ?? []
   const named = new Set(planned.map(t => t.key))
   const rows = [
@@ -106,9 +133,11 @@ export function tasksModel(f: Flow | null, list: readonly AgentRun[], isMarvin: 
     ...(f?.closed ?? []).filter(k => !named.has(k)).map(k => rowOf(k, undefined, f, list, states)),
   ]
   const counted = new Set(rows.map(r => r.key))
-  const extra = states.filter(s => !counted.has(s.key)).map(s => rowOf(s.key, undefined, f, list, states))
-  const counts = { done: 0, running: 0, waiting: 0 }
-  for (const r of rows) counts[r.status]++
+  const live = liveRuns.map(a => liveRow(a, f, known, states))
+  const liveKeys = new Set(live.map(r => r.key).filter(Boolean))
+  const extra = states.filter(s => !counted.has(s.key) && !liveKeys.has(s.key)).map(s => rowOf(s.key, undefined, f, list, states))
+  // Done counts tasks, running counts live runs (as the agents pane does), waiting the open tasks no run is on.
+  const counts = { done: rows.filter(r => r.status === 'done').length, running: live.length, waiting: rows.filter(r => r.status !== 'done' && !r.isLive).length }
   return {
     title: f ? flowTitle(f) : '',
     label: flowLabel(f, tr().done),
@@ -118,6 +147,7 @@ export function tasksModel(f: Flow | null, list: readonly AgentRun[], isMarvin: 
     counts,
     rows,
     extra,
+    live,
   }
 }
 
@@ -177,10 +207,13 @@ const more = (W: number, x: number, y: number, n: number, word: string): string 
 const MAX_TILES = 3
 const MAX_STRIP = 8
 
-/** The running tasks, a live run's first (in plan order within each): the tiles shown lead with what moves. */
-const runningFirst = (m: TasksModel): TaskRow[] => {
-  const running = [...m.rows, ...m.extra].filter(r => r.status === 'running')
-  return [...running.filter(r => r.isLive), ...running.filter(r => !r.isLive)]
+/** The Running column: the live runs, as the agents pane lists them. */
+const runningFirst = (m: TasksModel): TaskRow[] => m.live
+
+/** Up next: the open tasks no run is on, those already in progress (between gates) first. */
+const openTasks = (m: TasksModel): TaskRow[] => {
+  const open = m.rows.filter(r => r.status !== 'done' && !r.isLive)
+  return [...open.filter(r => r.status === 'running'), ...open.filter(r => r.status === 'waiting')]
 }
 const MAX_LINES = 3
 const TILE_H = 38
@@ -202,7 +235,7 @@ ${dots(W, x, 58, n, i => (m.rows[i] ? dotColor(m.rows[i]!) : m.isFinished ? GREE
 function runningTile(W: number, x: number, y: number, w: number, r: TaskRow): string {
   const head = personaOf(r)
   const headW = head ? Math.min(textWidth(head, 10.5) + 8, w * 0.4) : 0
-  const keyW = textWidth(r.key, 11) + 6
+  const keyW = r.key ? textWidth(r.key, 11) + 6 : 0
   const titleW = Math.max(0, w - 12 - keyW - headW)
   const stepN = r.step ? Math.min(r.step.total, 12) : 0
   const filled = r.step ? Math.round((stepN * r.step.done) / Math.max(1, r.step.total)) : 0
@@ -230,14 +263,19 @@ function runningColumn(W: number, x: number, w: number, m: TasksModel): { svg: s
 }
 
 const line = (W: number, x: number, y: number, w: number, r: TaskRow, faded: boolean): string => {
-  const mark = r.status === 'done' ? `<path d="M${mx(W, x)} ${y - 4}l2.6 2.7 4.8-5.2" fill="none" stroke="${GREEN}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>` : `<circle cx="${mx(W, x + 4)}" cy="${y - 4}" r="3.4" fill="none" stroke="${GREY}" stroke-width="1.2" stroke-dasharray="1.8 1.8"/>`
+  const mark =
+    r.status === 'done'
+      ? `<path d="M${mx(W, x)} ${y - 4}l2.6 2.7 4.8-5.2" fill="none" stroke="${GREEN}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`
+      : r.status === 'running'
+        ? `<circle cx="${mx(W, x + 4)}" cy="${y - 4}" r="3.4" fill="none" stroke="${ACCENT}" stroke-width="1.5"/><path d="M${mx(W, x + 4)} ${y - 7.4}a3.4 3.4 0 0 1 0 6.8z" fill="${ACCENT}"/>`
+        : `<circle cx="${mx(W, x + 4)}" cy="${y - 4}" r="3.4" fill="none" stroke="${GREY}" stroke-width="1.2" stroke-dasharray="1.8 1.8"/>`
   const keyW = textWidth(r.key, 11) + 6
   return `<g data-state="${r.status}"${faded ? ' opacity="0.5"' : ''}>${mark}<text class="s" ${startText(W, x + 13, y, false)} font-family="${FONT}" font-size="11" font-weight="600">${xml(r.key)}</text><text class="t" ${startText(W, x + 13 + keyW, y)} font-family="${FONT}" font-size="11.5">${xml(fitText(r.title, 11.5, Math.max(0, w - 13 - keyW)))}</text></g>`
 }
 
 function queueColumn(W: number, x: number, w: number, m: TasksModel): { svg: string; h: number } {
   const s = tr().tasks
-  const waiting = m.rows.filter(r => r.status === 'waiting')
+  const waiting = openTasks(m)
   const done = m.rows.filter(r => r.status === 'done')
   const parts: string[] = []
   let y = 12
@@ -389,7 +427,7 @@ export function bodyText(ui: Ink, m: TasksModel | null, budget: number) {
     )
   } else {
     const running = runningFirst(m)
-    const waiting = m.rows.filter(r => r.status === 'waiting')
+    const waiting = openTasks(m)
     const done = m.rows.filter(r => r.status === 'done')
     // Two rows go to the queue and the done strip; each running task takes two of the rest.
     const tiles = Math.max(1, Math.min(MAX_TILES, Math.floor((budget - 3) / 2)))
@@ -418,7 +456,7 @@ export function bodyText(ui: Ink, m: TasksModel | null, budget: number) {
         {'  '}
         {waiting.slice(0, MAX_LINES).map(r => (
           <Text key={`w-${r.key}`}>
-            <Text dimColor>○ </Text>
+            {r.status === 'running' ? <Text color={ACCENT}>◐ </Text> : <Text dimColor>○ </Text>}
             {`${r.key} ${r.title}   `}
           </Text>
         ))}
