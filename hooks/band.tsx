@@ -7,7 +7,7 @@ import type { Avatar } from './avatar'
 import { CRAB_CSS, glyphOf } from './costumes'
 import { BAR_H, CELL, CRAB_BOX, CRAB_W, FONT, H, cells, crab, fitText, noise, textWidth, xml } from './draw'
 import { fleetLabel, openFleet } from './fleet/pane'
-import { activeTask, flowLabel, ratio, taskLabel, taskStates, totalOf } from './flow'
+import { activeTask, flowLabel, knownKeys, ratio, runKey, taskLabel, taskStates, totalOf } from './flow'
 import { FLEET_DEFAULT, currentRegistry, isRtl, refreshRegistry, tierOfRun, togglePane, tr } from './state'
 import { bodyModel, bodySvg, bodyText, idleBodySvg, isBandOpen, toggleBand, toggleCells } from './tasks'
 
@@ -198,8 +198,14 @@ const bandAvatar = (list: readonly AgentRun[]): Avatar => {
 }
 
 /** The runs still in play: running, and not on a task already reported closed. */
-export const liveRuns = (list: readonly AgentRun[], f: Flow | null): AgentRun[] =>
-  list.filter(a => a.status === 'running' && !(a.link && f?.closed.includes(a.link.key)))
+export const liveRuns = (list: readonly AgentRun[], f: Flow | null): AgentRun[] => {
+  const known = knownKeys(f)
+  return list.filter(a => {
+    if (a.status !== 'running') return false
+    const key = runKey(a, known)
+    return !(key && f?.closed.includes(key))
+  })
+}
 
 /** `Epic ✓ 6/6`: a finished flow as the idle row names it. */
 export const lastLabel = (f: Flow): string => {
@@ -241,7 +247,9 @@ export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: b
   const inFlight = states.filter(s => s.status === 'running').length + pending
   // Only what is in play sits beside the crab: closed tasks and finished runs drop off the band.
   const live = liveRuns(list, f)
-  const busy = new Set(live.map(a => a.link?.key).filter(Boolean))
+  // A task a live run works on is counted once, through its run (matched as the details view matches it).
+  const known = knownKeys(f)
+  const busy = new Set(live.map(a => runKey(a, known)).filter(Boolean))
   const open = f && !f.isFinished ? f.tasks.filter(t => !f.closed.includes(t.key) && !busy.has(t.key)).length : 0
   return {
     milestone: f?.milestone ?? '',
