@@ -2,6 +2,9 @@
 
 ## [0.3.1] — 2026-12-02
 
+### Added
+- The Marvin widget on the desktop app: in a Marvin session drawn only on the desktop, a small pane opens once in the widget seat (session rail or corner) with "Marvin is active", the epic's `x/y` and a dot per task (or idle and the last epic), the running agents, and buttons to the Agents pane and, in a fleet master, the Fleet view. Never on a terminal, never outside Marvin. There is no API for a row in the desktop's Environment section, so none is added.
+
 ### Changed
 - Details is now **Show**/**Hide** at the right end of the band, which grows the band in place (the usage band's way) instead of opening a pane: the tasks behind `x/y` sit directly under the progress row in columns under small-caps labels: Progress (the count, a dot per task), Running (tiles with dotted step bars, live first), Up next, and Done as a faded strip. The height is capped and overflow summarised as `+n more`. Kept per session in `$.state`.
 - The idle band's Show grows it to the last epic's summary, or to the idle card before any epic.
@@ -9,6 +12,9 @@
 
 ### Removed
 - The Details pane (`marvin-tasks`). `/marvin-agents` and the agents panel are unchanged.
+
+### Fixed
+- A background tick, status-file write or rates read that lands while the module unloads (a reload, the session's end) no longer surfaces as an unhandled rejection.
 
 ## [0.3.0] — 2026-12-02
 
