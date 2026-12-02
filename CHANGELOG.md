@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.2] — 2026-12-02
+
+### Changed
+- The agents panel, made bolder after an Impeccable critique (19/36). A running run is staged: a tile tinted in its tier's colour, a large walking crab, the dispatch as the headline, and its steps as beads.
+- A finished run folds to a two-line ledger entry with no bar: cost and time beside the dispatch, then persona and tier, a verdict chip and `✓` with its last note. Errors read in red. Long Done lists take about a third less height.
+- Each issue's gate pipeline is drawn as connected nodes, naming the gate in play.
+- The header keeps the epic's title when it closes and splits the spend by tier in one bar, with the rates as its legend's caption.
+- The desktop's Details press is always in view on every row; nothing is revealed by hover. The open drawer lists only what the row does not already say.
+- Planned rows read clearly; a task with no planned persona says `unassigned`.
+- The terminal draws no bar on a finished run. The compact strip marks a failed run.
+
+### Fixed
+- Tier-coloured text met WCAG AA on neither pane scheme (3.2–4.3:1), nor did the planned rows' meta. Tier text is now drawn in each tier's own hue, deepened or lifted per scheme to at least 4.5:1.
+- Rows carry a full screen-reader description instead of `name: model, state`; the decorative grid is gone.
+
 ## [0.3.1] — 2026-12-02
 
 ### Added
