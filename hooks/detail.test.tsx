@@ -75,8 +75,8 @@ test('detail: no hover chips', async ($, on) => {
   for (const surface of SURFACES) {
     for (const at of [PANE, BAND]) {
       const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...at } as never)
-      // The only thing a hover reveals is the desktop card's Details button.
-      expect(revealText(await ui.drawn()).filter(t => !t.includes('Details'))).toEqual([])
+      // Nothing is revealed by hover any more (v0.3.2): not even the Details press, which is always in view.
+      expect(revealText(await ui.drawn())).toEqual([])
       if (at === PANE) {
         await ui.press({ key: 'compact' })
         expect(revealText(await ui.drawn())).toEqual([])
@@ -95,7 +95,8 @@ test('detail: persona line', async ($, on) => {
     const out = flat(await ui.drawn())
     if (surface === 'desktop') {
       // The persona leads the line in the tier's colour, the meta after it.
-      expect(out).toMatch(/<tspan fill="#[0-9A-Fa-f]{6}">validator-security · heavy<\/tspan><tspan class="s">  ·  Opus 5\.5  ·  r2/)
+      // The tier colour is the fill; its ink class (a readable shade, per scheme) is named after the colour.
+      expect(out).toMatch(/<tspan fill="(#[0-9A-Fa-f]{6})" class="ink-[0-9a-f]{6}" font-weight="600">validator-security · heavy<\/tspan><tspan class="s">  ·  Opus 5\.5  ·  r2/)
     } else {
       expect(out).toContain('validator-security · heavy · Opus 5.5 · r2')
     }
@@ -133,7 +134,7 @@ test('detail: persona line narrows', async () => {
   // A planned task: its persona leads, bare; no persona, the tier alone.
   const task = { key: 'AOS-2', title: 'T', size: 'm' as const, persona: 'marvin:developer', after: ['AOS-1'] }
   expect(plannedHead(task)).toBe('developer')
-  expect(plannedHead({ ...task, persona: undefined })).toBe('other')
+  expect(plannedHead({ ...task, persona: undefined })).toBe('unassigned')
   expect(plannedVariants(task)).toEqual([['size m', 'after AOS-1']])
 })
 
@@ -142,19 +143,20 @@ test('detail: persona line narrows', async () => {
 test('detail: live view fixes', async ($, on) => {
   world(on)
   await validator($)
-  // Running: its title row is drawn, the count stands.
+  // Running: its stage headlines the dispatch, the count stands.
   let ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...PANE } as never)
   let out = flat(await ui.drawn())
-  expect(out).toContain('font-weight="600">validator-security<tspan class="s" font-weight="400">  Security review</tspan>') // the card's title row, drawn and uncovered
+  expect(out).toContain('font-size="15" font-weight="700">Security review</text>') // the stage's headline, drawn and uncovered
   expect(out).toContain('2/4 · checking inputs')
-  // The closed card hugs its drawing, so Details sits inside the frame, clear of the status mark.
-  const card = await ui.find({ key: 'agent-a1' })
-  expect(card?.props.alignSelf).toBe('flex-start')
-  expect(reveals(await ui.drawn())[0]?.props).toMatchObject({ position: 'absolute', top: 0, right: 2 })
-  // The cost tile names no rates; the rate label reads beside Collapse.
+  // The Details press sits in the row's top trailing corner, always in view (no hover reveals it).
+  expect(reveals(await ui.drawn())).toEqual([])
+  const press = await ui.find({ key: 'marvin-detail-a1' })
+  expect(press?.props.label).toBe('▸ Details')
+  // The cost figure names no rates; the rates read in the header's legend, never beside Collapse.
   expect(out).toContain('Cost (est.)')
   expect(out).not.toContain('Cost · est.')
-  expect(await ui.find({ type: 'Text', text: /^est\. \(/ })).toBeDefined()
+  expect(out).toMatch(/est\. \((built-in rates|rates [0-9-]+)\)<\/text>/)
+  expect(await ui.find({ type: 'Text', text: /^est\. \(/ })).toBeUndefined()
   await ui.unmount()
   // Finished at 2/4 reported: a tick and the last note, never the stale count.
   await ($.turn.complete as (e: unknown) => Promise<unknown>)({ agentId: 'a1', reason: 'answer', answer: 'VERDICT: PASS', durationMs: 1, isAborted: false, turnId: 'turn-a1' })
@@ -181,9 +183,9 @@ test('detail: press opens', async ($, on) => {
     const button = await ui.find({ key: 'marvin-detail-a1' })
     expect(button).toBeDefined()
     if (surface === 'desktop') {
-      // The desktop's Details button shows only under the pointer.
+      // The desktop's Details press is always in view: nothing waits for the pointer.
       expect(button?.props.label).toBe('▸ Details')
-      expect(revealText(await ui.drawn()).some(t => t.includes('▸ Details'))).toBe(true)
+      expect(revealText(await ui.drawn())).toEqual([])
     }
     await ui.press({ key: 'marvin-detail-a1' })
     const open = flat(await ui.drawn())

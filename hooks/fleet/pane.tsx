@@ -8,7 +8,7 @@ import { glyphOf } from '../costumes'
 import { FONT, crab, crabWidth, ctxBar, endText, fitText, fmtCost, mx, startText, svg, textWidth, xml } from '../draw'
 import { detailCard, detailRows, isOpenRun, toggleRun } from '../detail'
 import { runRow } from '../pane'
-import { agentSvg } from '../pane-svg'
+import { agentSvg, runHeight } from '../pane-svg'
 import { tierOf } from '../registry'
 import { FLEET_DEFAULT, PANEL_DEFAULT, currentRegistry, isRtl, openPane, refreshRegistry, tierOfRun, tr } from '../state'
 import { FLEET_PANE, isWaiting, waitingCount } from './reader'
@@ -194,7 +194,7 @@ export function registerFleetPane(on: On): void {
                 const isOpen = isOpenRun(p, a.id)
                 return (
                   <Box key={`fleet-run-${a.id}`} flexDirection="column" {...(isOpen ? {} : { alignSelf: isRtl() ? ('flex-end' as const) : ('flex-start' as const) })}>
-                    <Svg source={agentSvg(W, a, r.snapshot?.updated ?? 0)} alt={`${a.type}: ${a.status}`} width={W} height={66} />
+                    <Svg source={agentSvg(W, a, r.snapshot?.updated ?? 0)} alt={`${a.type}: ${a.status}`} width={W} height={runHeight(a)} />
                     {isOpen ? (
                       detailCard(ui, a, detailOf(r, a), { toggle: <Button key={key} label={`▾ ${s.detail.hide}`} plain onPress={() => toggleRun($, a.id)} />, svg: Svg, width: W })
                     ) : (

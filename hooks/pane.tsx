@@ -2,12 +2,12 @@ import { atom, read, update } from 'claude-code'
 import type { Elements, On } from 'claude-code'
 
 import type { AgentRun, Flow, Panel, PlannedTask } from '../types'
-import { LINE_H, STATUS_GLYPH, cells, ctxBar, ctxOf, elapsed, fmtCost, fmtTime, fmtTokens, gridSvg, gridTiles, headerHeight, modelName, progressOf } from './draw'
+import { STATUS_GLYPH, cells, ctxBar, ctxOf, elapsed, fmtCost, fmtTime, fmtTokens, progressOf } from './draw'
 import { tierColor } from './avatar'
 import { glyphOf } from './costumes'
-import { flowTitle, gateStrip } from './flow'
-import { agentSvg, avatarOfRun, compactSvg, fitMeta, stepText, headerSvg, metaVariants, nameOf, plannedAvatar, plannedHead, plannedSvg, plannedTier, plannedVariants, tierHead, totals } from './pane-svg'
-import { detailCard, detailHeight, detailRows, isOpenRun, toggleRun } from './detail'
+import { flowTitle, gateStages, gateStrip } from './flow'
+import { PLANNED_H, agentSvg, avatarOfRun, compactSvg, drawerSvg, fitMeta, groupHeadSvg, headerHeight, headerSvg, metaVariants, nameOf, plannedAvatar, plannedHead, plannedSvg, plannedTier, plannedVariants, rowAlt, runHeight, spendByTier, stepText, tierHead, totals } from './pane-svg'
+import { detailCard, detailRows, isOpenRun, toggleRun } from './detail'
 import type { DetailRow } from './detail'
 import { totalLabel } from './pricing'
 import { FLEET_DEFAULT, PANEL_DEFAULT, PRICING_DEFAULT, isRtl, refreshRegistry, tierOfRun, tierWord, tr } from './state'
@@ -23,7 +23,7 @@ const now = atom({ plugin: 'marvin-progress', key: 'now' } as const, 0)
 const pricing = atom({ plugin: 'marvin-progress', key: 'pricing' } as const, PRICING_DEFAULT)
 const fleet = atom({ plugin: 'marvin-progress', key: 'fleet' } as const, FLEET_DEFAULT)
 
-type Group = { id: string; head: string; strip: string; runs: AgentRun[] }
+type Group = { id: string; head: string; strip: string; runs: AgentRun[]; key?: string; title?: string; isClosed?: boolean }
 
 const groupsOf = (runs: readonly AgentRun[], all: readonly AgentRun[], f: Flow | null): Group[] => {
   const s = tr()
@@ -34,7 +34,7 @@ const groupsOf = (runs: readonly AgentRun[], all: readonly AgentRun[], f: Flow |
       const k = r.link.key
       const title = f?.tasks.find(t => t.key === k)?.title
       const closed = f?.closed.includes(k) ? ` · ${s.isClosed} ✓` : ''
-      g = out.get(`k:${k}`) ?? { id: `k:${k}`, head: `${k}${title ? ` · ${title}` : ''}${closed}`, strip: gateStrip(all, k), runs: [] }
+      g = out.get(`k:${k}`) ?? { id: `k:${k}`, head: `${k}${title ? ` · ${title}` : ''}${closed}`, strip: gateStrip(all, k), runs: [], key: k, title: title ?? '', isClosed: !!closed }
     } else if (r.isUnlinked) {
       const tier = tierOfRun(r)
       g = out.get(`u:${tier}`) ?? { id: `u:${tier}`, head: `${s.unlinked} · ${tierWord(tier)}`, strip: '', runs: [] }
@@ -122,7 +122,7 @@ export function runRow(ui: Ink, a: AgentRun, at: number, barW: number, o: RowOpt
       {tierLine(ui, tierHead(a), metaVariants(a), color, o.cols ?? Number.POSITIVE_INFINITY)}
       <Text wrap="truncate-end">
         {'  '}
-        {progress === null ? <Text dimColor>{ctxBar(ctx, barW)}</Text> : <Text color={color}>{ctxBar(progress * 100, barW)}</Text>}
+        {a.status !== 'running' ? null : progress === null ? <Text dimColor>{ctxBar(ctx, barW)}</Text> : <Text color={color}>{ctxBar(progress * 100, barW)}</Text>}
         <Text dimColor>
           {' '}
           {steps}
@@ -133,6 +133,14 @@ export function runRow(ui: Ink, a: AgentRun, at: number, barW: number, o: RowOpt
     </Box>
   )
 }
+
+/**
+ * What a run's desktop drawer lists: only what its row does not already say. The row shows the
+ * dispatch, persona, steps and (while it runs) the model; the drawer the task, gate, time, spend
+ * and report, and the model once the row has folded to its ledger line.
+ */
+export const drawerRows = (a: AgentRun, rows: readonly DetailRow[]): DetailRow[] =>
+  rows.filter(r => ['task', 'gate', 'time', 'spend', 'report'].includes(r.key) || (r.key === 'model' && a.status !== 'running'))
 
 export function registerPane(on: On): void {
   on('ui.render', { component: 'Pane', requestId: 'marvin-agents' }, async ($, e) => {
@@ -154,8 +162,8 @@ export function registerPane(on: On): void {
     const t = totals(list, at)
     const priced = await read($, pricing)
     const label = totalLabel(list.filter(a => a.costUsd > 0).map(a => a.model), priced.rates, priced.label)
-    // The pane's title says "Agents"; inside, only the milestone and epic.
-    const title = f && !f.isFinished ? flowTitle(f) : ''
+    // The pane's title says "Agents"; inside, only the milestone and epic, kept when the epic closes.
+    const title = f ? flowTitle(f) : ''
 
     // In a fleet master the header toggles between this session and the fleet (its own pane).
     const isMaster = (await read($, fleet)).isMaster
@@ -201,58 +209,73 @@ export function registerPane(on: On): void {
       const { Svg } = ui
       const W = Math.max(240, Math.min(900, (e.props.bodyColumns || 40) * 8 - 8))
       const align = isRtl() ? 'flex-end' : undefined
+      // The controls on their own line, at the trailing edge: Collapse (and Fleet in a master).
+      const toolbar = (
+        <Box key="tools" flexDirection={isRtl() ? 'row-reverse' : 'row'} justifyContent="flex-end" gap={1}>
+          {isMaster ? <Button key="marvin-view-fleet" label={s.fleet.pane} plain onPress={() => $.ui.open({ id: 'marvin-fleet', title: s.fleet.pane }).then(() => undefined)} /> : null}
+          <Button key="compact" label={p.isCompact ? s.expand : s.collapse} plain onPress={() => update($, panel, prev => ({ ...prev, isCompact: !prev.isCompact }))} />
+        </Box>
+      )
       if (p.isCompact) {
         return (
           <Box flexDirection="column" gap={1} alignItems={align}>
             <Svg source={compactSvg(W, list, planned, t)} alt={`${list.length} ${s.agentsCount}, ${summary}`} width={W} height={32} />
-            {toggleCompact}
+            {toolbar}
           </Box>
         )
       }
+      // Every row carries its press, always in view at its top trailing corner: no hover reveals it.
       const rowOf = (a: AgentRun, word: string) => {
         const key = `marvin-detail-${a.id}`
         const isOpen = isOpenRun(p, a.id)
-        // Closed, the row hugs its drawing, so the hover's Details sits inside the card's frame
-        // (clear of the status mark at its trailing edge), not out at the pane's edge.
-        return isOpen ? (
+        const label = isOpen ? `▾ ${s.detail.hide}` : a.status === 'running' ? `${isRtl() ? '◂' : '▸'} ${s.detail.details}` : isRtl() ? '◂' : '▸'
+        const drawer = isOpen ? drawerSvg(W, a, drawerRows(a, detailOf(a))) : null
+        return (
           <Box key={`agent-${a.id}`} flexDirection="column">
-            <Svg source={agentSvg(W, a, at)} alt={`${nameOf(a)}: ${modelName(a.model)}, ${word}`} width={W} height={66} />
-            {detailCard(ui, a, detailOf(a), { toggle: <Button key={key} label={`▾ ${s.detail.hide}`} plain onPress={toggleOf(a)} />, svg: Svg, width: W })}
-          </Box>
-        ) : (
-          <Box key={`agent-${a.id}`} flexDirection="column" alignSelf={isRtl() ? 'flex-end' : 'flex-start'}>
-            <Svg source={agentSvg(W, a, at)} alt={`${nameOf(a)}: ${modelName(a.model)}, ${word}`} width={W} height={66} />
-            <Box position="absolute" top={0} {...(isRtl() ? { left: 2 } : { right: 2 })} display="none" hover={{ display: 'flex' }}>
-              <Button key={key} label={`${isRtl() ? '◂' : '▸'} ${s.detail.details}`} plain onPress={toggleOf(a)} />
+            <Box key={`agent-row-${a.id}`} flexDirection="column">
+              <Svg source={agentSvg(W, a, at)} alt={rowAlt(a, at, word)} width={W} height={runHeight(a)} />
+              <Box position="absolute" top={0} {...(isRtl() ? { left: 1 } : { right: 1 })}>
+                <Button key={key} label={label} plain onPress={toggleOf(a)} />
+              </Box>
             </Box>
+            {drawer ? <Svg key={`drawer-${a.id}`} source={drawer.svg} alt={`${nameOf(a)}: ${drawerRows(a, detailOf(a)).map(r => `${r.label} ${r.value}`).join(', ')}`} width={W} height={drawer.height} /> : null}
           </Box>
         )
       }
+      // An issue's head is drawn: key, title and its gate pipeline; an unlinked group keeps its text head.
+      const headOf = (g: Group) =>
+        g.key ? (
+          <Svg key={`h-${g.id}`} source={groupHeadSvg(W, g.key, g.title ?? '', gateStages(list, g.key), !!g.isClosed, `${g.head}: ${g.strip}`)} alt={`${g.head}: ${g.strip}`} width={W} height={30} />
+        ) : (
+          head(g)
+        )
+      const section = (k: string, text: string) => (
+        <Box key={k} marginTop={1}>
+          <Text bold dimColor>
+            {text}
+          </Text>
+        </Box>
+      )
       const shownDone = p.isDoneCollapsed ? [] : doneGroups
-      const lines =
-        1 + (isEmpty ? 1 : 0) + (running.length > 0 ? 1 : 0) + (finished.length > 0 ? 1 : 0) + (planned.length > 0 ? 1 : 0) + headLines(runGroups) + headLines(shownDone)
-      const shownRuns = [...running, ...(p.isDoneCollapsed ? [] : finished)]
-      const cards = shownRuns.filter(a => isOpenRun(p, a.id)).reduce((h, a) => h + detailHeight(detailOf(a)), 0)
-      const gridH = headerHeight(title) + lines * LINE_H + shownRuns.length * 66 + planned.length * 46 + cards
       return (
-        <Box flexDirection="column">
-          {/* The grid sizes the pane; the content is placed over it, as an absolute Box paints over the siblings before it. */}
-          {gridTiles(gridH).map((tileH, i) => (
-            <Svg key={`grid-${i}`} source={gridSvg(W, tileH)} alt="dotted grid" width={W} height={tileH} />
+        <Box flexDirection="column" alignItems={align}>
+          <Svg
+            key="header"
+            source={headerSvg(W, title, t, spendByTier(list), label, !!f?.isFinished)}
+            alt={title ? `${title}: ${summary}` : summary}
+            width={W}
+            height={headerHeight(title)}
+          />
+          {toolbar}
+          {isEmpty && <Text dimColor>{s.empty}</Text>}
+          {running.length > 0 && section('sec-running', `${s.running} · ${running.length}`)}
+          {runGroups.flatMap(g => [headOf(g), ...g.runs.map(a => rowOf(a, s.isRunning))])}
+          {planned.length > 0 && section('sec-planned', `${s.planned} · ${planned.length}`)}
+          {planned.map(pl => (
+            <Svg key={`plan-${pl.key}`} source={plannedSvg(W, pl)} alt={`${pl.key} ${pl.title}: ${plannedHead(pl)}, ${s.isPlanned}`} width={W} height={PLANNED_H} />
           ))}
-          <Box flexDirection="column" position="absolute" top={0} left={0} right={0} alignItems={align}>
-            <Svg source={headerSvg(W, title, t)} alt={title ? `${title}: ${summary}` : summary} width={W} height={headerHeight(title)} />
-            {toggleCompact}
-            {isEmpty && <Text dimColor>{s.empty}</Text>}
-            {running.length > 0 && <Text dimColor>{`${s.running} · ${running.length}`}</Text>}
-            {runGroups.flatMap(g => [head(g), ...g.runs.map(a => rowOf(a, s.isRunning))])}
-            {planned.length > 0 && <Text dimColor>{`${s.planned} · ${planned.length}`}</Text>}
-            {planned.map(pl => (
-              <Svg key={`plan-${pl.key}`} source={plannedSvg(W, pl)} alt={`${pl.key} ${pl.title}: ${s.isPlanned}`} width={W} height={46} />
-            ))}
-            {finished.length > 0 && toggleDone}
-            {shownDone.flatMap(g => [head(g), ...g.runs.map(a => rowOf(a, s.isFinished))])}
-          </Box>
+          {finished.length > 0 && <Box key="sec-done" marginTop={1}>{toggleDone}</Box>}
+          {shownDone.flatMap(g => [headOf(g), ...g.runs.map(a => rowOf(a, s.isFinished))])}
         </Box>
       )
     }

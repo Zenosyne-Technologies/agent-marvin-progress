@@ -204,14 +204,25 @@ const markOf = (r: AgentRun | undefined): string => {
   return r.status === 'failed' ? MARK.failed : MARK.passed
 }
 
-/** `build ✓ › completion ✓ › security ● › document ○`, over the current round; visual only when it ran (advisory). */
-export function gateStrip(runs: readonly AgentRun[], k: string): string {
+export type StageMark = 'running' | 'passed' | 'failed' | 'unknown' | 'notes' | 'pending'
+const MARK_OF: Record<string, StageMark> = { [MARK.running]: 'running', [MARK.passed]: 'passed', [MARK.failed]: 'failed', [MARK.unknown]: 'unknown', [MARK.notes]: 'notes', [MARK.pending]: 'pending' }
+
+/** The gate pipeline over the current round, one stage a gate: its short name, glyph and mark. Visual only when it ran (advisory). */
+export function gateStages(runs: readonly AgentRun[], k: string): { gate: Gate; short: string; glyph: string; mark: StageMark }[] {
   const mine = keyRuns(runs, k)
   const round = currentRound(mine)
   const stages: Gate[] = ['build', 'validate-completion', 'validate-security']
   if (mine.some(r => r.gate === 'validate-visual')) stages.push('validate-visual')
   stages.push('document')
-  return stages.map(g => `${SHORT[g]} ${markOf(round.filter(r => r.gate === g).at(-1))}`).join(' › ')
+  return stages.map(g => {
+    const glyph = markOf(round.filter(r => r.gate === g).at(-1))
+    return { gate: g, short: SHORT[g], glyph, mark: MARK_OF[glyph] ?? 'pending' }
+  })
+}
+
+/** `build ✓ › completion ✓ › security ● › document ○`, over the current round; visual only when it ran (advisory). */
+export function gateStrip(runs: readonly AgentRun[], k: string): string {
+  return gateStages(runs, k).map(st => `${st.short} ${st.glyph}`).join(' › ')
 }
 
 /** `AOS-312 › validate-security r2`; a FAIL's bounce reads `AOS-312 › validate-completion ✗ › build`. */
