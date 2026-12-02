@@ -137,6 +137,36 @@ test('band: an old dismissal is ignored', async ($, on) => {
   for (const surface of SURFACES) expect(flat(await drawn($, surface, BAND))).toContain('1/4')
 })
 
+test('band: only live and planned work beside the crab', async ($, on) => {
+  world(on)
+  await plan($)
+  await work($)
+  const crew = async (surface: (typeof SURFACES)[number]) => {
+    const tree = await drawn($, surface, BAND)
+    return { label: buttons(tree).find(b => b.props?.key === 'marvin-agents')?.props?.label, out: flat(tree) }
+  }
+  // AOS-3's build runs; AOS-2 sits between gates; AOS-4 waits; AOS-1 is closed and a1 finished.
+  for (const surface of SURFACES) expect((await crew(surface)).label).toBe('×3')
+  // AOS-2 closes: it drops off, and its finished run with it.
+  await $.tool.call({ tool: PROGRESS, closed: ['AOS-2'] } as never)
+  for (const surface of SURFACES) expect((await crew(surface)).label).toBe('×2')
+  // AOS-3 closes while its agent still runs: the agent drops off the band, crab and label too.
+  await $.tool.call({ tool: PROGRESS, closed: ['AOS-3'] } as never)
+  for (const surface of SURFACES) {
+    const { label, out } = await crew(surface)
+    expect(label).toBe('×1')
+    expect(out).not.toContain('AOS-3')
+    expect(out).toContain('3/4')
+    // With nothing live the crab is the orchestrator's conductor, not the closed task's builder.
+    if (surface !== 'terminal') expect(out).toMatch(/data-avatar="conductor\//)
+  }
+  // The Details view still lists the closed tasks, checked and faded.
+  const details = flat(await drawn($, 'desktop', TASKS()))
+  expect(details).toMatch(/data-state="done">\s*<circle[^<]*\/><path[^<]*\/>\s*<g opacity="0\.5">\s*<text[^>]*>AOS-3</)
+  // A row still in play is not faded.
+  expect(details).toMatch(/data-state="waiting">\s*<circle[^<]*\/>\s*<g>\s*<text[^>]*>AOS-4</)
+})
+
 test('band: shows for worker steps alone', async ($, on) => {
   world(on)
   // No `progress` call at all: a Marvin worker reporting steps on its task is progress too.
