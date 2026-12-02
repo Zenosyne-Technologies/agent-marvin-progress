@@ -17,7 +17,7 @@ export const noise = (x: number, y: number): number => {
 
 // The whole row is one SVG: the desktop wraps sibling elements onto new lines,
 // so title, bar, percent and the crab live in one drawing; only the count and
-// the dismiss are Buttons beside it.
+// the Details are Buttons beside it.
 export const H = 22
 export const BAR_H = 16
 export const CRAB_W = 26

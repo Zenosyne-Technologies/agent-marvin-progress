@@ -12,7 +12,7 @@ import { readRegistry, tierOf } from './registry'
 
 // The scan lists the values each module reads and writes, so every module declares the
 // atoms it uses itself; the defaults live here, once.
-export const PANEL_DEFAULT: Panel = { isCompact: false, isDoneCollapsed: false, autoOpenedFor: '', isBandDismissed: false }
+export const PANEL_DEFAULT: Panel = { isCompact: false, isDoneCollapsed: false, autoOpenedFor: '' }
 export const PRICING_DEFAULT: Pricing = { rates: [], label: BUILTIN_LABEL, isLoaded: false, isRetried: false }
 export const FLEET_DEFAULT: Fleet = { isMaster: false, rows: [], dropped: [], expanded: null }
 export const MAIN_DEFAULT: MainLoop = { ctxPct: 0, isBusy: false, blocked: null, blockedBy: null }
@@ -48,6 +48,11 @@ const STRINGS = {
       steps: 'Steps', time: 'Time', spend: 'Spend', report: 'Report', started: 'started', running: 'running', took: 'took',
       noSteps: 'not reported', support: 'support',
     },
+    tasks: {
+      pane: 'Tasks', details: 'Details', done: 'done', running: 'running', waiting: 'waiting', failed: 'failed', after: 'after',
+      unplanned: 'Not in the plan', empty: 'No tasks reported yet.', finished: 'Epic done', opened: 'Tasks view opened.', closed: 'Tasks view closed.',
+      none: 'No progress in this session yet.',
+    },
     tier: { orchestrator: 'orchestrator', heavy: 'heavy', small: 'small', micro: 'micro', ladder: 'ladder', frontier: 'frontier', other: 'other' },
     effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
   },
@@ -69,6 +74,11 @@ const STRINGS = {
       steps: 'Шаги', time: 'Время', spend: 'Расход', report: 'Отчёт', started: 'начат', running: 'идёт', took: 'длился',
       noSteps: 'не сообщались', support: 'поддержка',
     },
+    tasks: {
+      pane: 'Задачи', details: 'Подробнее', done: 'готово', running: 'в работе', waiting: 'ждут', failed: 'сбой', after: 'после',
+      unplanned: 'Вне плана', empty: 'Задач пока нет.', finished: 'Эпик готов', opened: 'Список задач открыт.', closed: 'Список задач закрыт.',
+      none: 'В этой сессии прогресса пока нет.',
+    },
     tier: { orchestrator: 'оркестратор', heavy: 'тяжёлый', small: 'малый', micro: 'микро', ladder: 'лестница', frontier: 'фронтир', other: 'другой' },
     effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
   },
@@ -89,6 +99,11 @@ const STRINGS = {
       details: 'פרטים', hide: 'הסתרה', task: 'משימה', dispatch: 'שיגור', gate: 'שער', persona: 'פרסונה', model: 'מודל',
       steps: 'צעדים', time: 'זמן', spend: 'הוצאה', report: 'דוח', started: 'התחיל', running: 'רץ', took: 'ארך',
       noSteps: 'לא דווחו', support: 'תמיכה',
+    },
+    tasks: {
+      pane: 'משימות', details: 'פרטים', done: 'הושלמו', running: 'בעבודה', waiting: 'ממתינות', failed: 'נכשלה', after: 'אחרי',
+      unplanned: 'מחוץ לתוכנית', empty: 'עדיין לא דווחו משימות.', finished: 'האפיק הושלם', opened: 'רשימת המשימות נפתחה.', closed: 'רשימת המשימות נסגרה.',
+      none: 'עדיין אין התקדמות בסשן הזה.',
     },
     tier: { orchestrator: 'מתזמר', heavy: 'כבד', small: 'קטן', micro: 'זעיר', ladder: 'סולם', frontier: 'חזית', other: 'אחר' },
     effort: { low: 'נמוך', medium: 'בינוני', high: 'גבוה', xhigh: 'גבוה מאוד', max: 'מקסימלי' },

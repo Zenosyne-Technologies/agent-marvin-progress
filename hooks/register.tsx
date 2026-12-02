@@ -11,15 +11,15 @@ import { norm, windowOf } from './draw'
 import { mergeFlow } from './flow'
 import type { ProgressInput } from './flow'
 import { registerPane } from './pane'
+import { registerTasks } from './tasks'
 import { costOf, loadRates } from './pricing'
 import { gateOf, knownLists, ownRunPath } from './runpath'
-import { PANEL_DEFAULT, PRICING_DEFAULT, autoOpen, detectLang, marvinSession, openPane, refreshRegistry, setLang, togglePane, tr } from './state'
+import { PRICING_DEFAULT, autoOpen, detectLang, marvinSession, openPane, refreshRegistry, setLang, togglePane, tr } from './state'
 import { STEP_TOOL, stepCount, withStep } from './step'
 import { parseVerdict } from './verdict'
 
 const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'marvin-progress', key: 'agents' } as const, [])
-const panel = atom({ plugin: 'marvin-progress', key: 'panel' } as const, PANEL_DEFAULT)
 const now = atom({ plugin: 'marvin-progress', key: 'now' } as const, 0)
 const pricing = atom({ plugin: 'marvin-progress', key: 'pricing' } as const, PRICING_DEFAULT)
 const inflight = atom({ plugin: 'marvin-progress', key: 'inflight' } as const, 0)
@@ -145,6 +145,10 @@ export const register: Register = (on, options) => {
       description: 'Show or hide the panel of subagents: running, planned and done, grouped by issue key with their gates',
     })
     await $.command.register({
+      name: 'marvin-tasks',
+      description: "Show or hide the epic's tasks behind the band's x/y count: each task's state, size, persona and live steps",
+    })
+    await $.command.register({
       name: 'marvin-fleet',
       description: "Show or hide the fleet view: a fleet master's child epics, their progress, crew, spend and who waits for you",
     })
@@ -184,7 +188,6 @@ export const register: Register = (on, options) => {
     const input = e as unknown as ProgressInput
     await refreshRegistry($)
     const next = await update($, flow, p => mergeFlow(p, input))
-    await update($, panel, p => ({ ...p, isBandDismissed: false }))
     if (next && Array.isArray(input.tasks) && input.tasks.length) await autoOpen($, `flow:${next.milestone ?? ''}/${next.epic ?? ''}`)
     const total = next ? Math.max(next.tasks.length, next.done) : 0
     return { result: !next ? "ok" : next.isFinished ? `ok: ${tr().done}` : total ? `ok: ${next.done}/${total}` : "ok" }
@@ -221,7 +224,6 @@ export const register: Register = (on, options) => {
     const id = String(e.tool_use_id ?? '')
     undispatched.add(id)
     await update($, inflight, n => n + 1)
-    await update($, panel, p => ({ ...p, isBandDismissed: false }))
     try {
       return await next(e)
     } finally {
@@ -274,7 +276,6 @@ export const register: Register = (on, options) => {
     })
     await update($, now, () => at)
     if (isWorker) {
-      await update($, panel, p => ({ ...p, isBandDismissed: false }))
       const f = await read($, flow)
       await autoOpen($, f && !f.isFinished ? `flow:${f.milestone ?? ''}/${f.epic ?? ''}` : 'marvin')
     } else if (options.autoOpen === 'any') {
@@ -359,6 +360,7 @@ export const register: Register = (on, options) => {
   })
 
   registerPane(on)
+  registerTasks(on)
   registerFleetPane(on)
   registerBand(on)
   registerBandOrder(on)
