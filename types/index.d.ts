@@ -100,6 +100,8 @@ export type Panel = {
    * close and nothing reads this: a session that stored `true` shows its band again.
    */
   isBandDismissed?: boolean
+  /** The band's body is shown (its Show/Hide toggle, 0.3.1); absent means hidden. */
+  isBandOpen?: boolean
   /** The runs whose detail card is open, by run id (absent in state written before v0.2.0). */
   openRuns?: string[]
 }

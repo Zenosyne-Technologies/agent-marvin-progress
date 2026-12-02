@@ -1,26 +1,25 @@
-import { atom, read } from 'claude-code'
-import type { Elements, EngineInterface, On } from 'claude-code'
+import { atom, read, update } from 'claude-code'
+import type { Elements, EngineInterface, On, RenderChildren } from 'claude-code'
 
 import type { AgentRun, Flow, Gate, PlannedTask } from '../types'
 import { resolveAvatar, tierColor } from './avatar'
 import { glyphOf } from './costumes'
-import { CRAB_SCALE, FONT, PANE_CSS, cells, crab, crabWidth, svg as crabSvg, ctxBar, endText, fitText, mx, startText, textWidth, xml } from './draw'
+import { CRAB_SCALE, FONT, PANE_CSS, cells, crab, crabWidth, svg as crabSvg, endText, fitText, mx, startText, textWidth, xml } from './draw'
 import { flowLabel, flowTitle, roundLabel, taskStates, totalOf } from './flow'
 import { bare, personaName } from './pane-svg'
 import { tierOf } from './registry'
-import { currentRegistry, isRtl, refreshRegistry, tierOfRun, tr } from './state'
+import { PANEL_DEFAULT, currentRegistry, isRtl, tierOfRun, tr } from './state'
 
-// The Details view (0.3.0): the items behind the band's `x/y`, one row per planned task in
-// the plan's order (closed ones checked and faded: the band itself drops them), each with its state (waiting, running, done), key, title, size and
-// persona, and the live run's step bar and note. A pane opened from the band's Details
-// button (or `/marvin-tasks`) with a dialog's manners: it takes the keyboard and Escape
-// closes it. The hooks API has no true modal; this is the closest it offers.
+// The band's body (0.3.1): Show at the right end of the progress row grows the band in place,
+// the usage band's way, with the tasks behind `x/y` directly under the row; Hide folds it back.
+// Small-caps labels, the running tasks as tiles with dotted step bars, what waits next, and the
+// closed ones as a faded strip (the band's `x/y` counts them). The height is capped and any
+// overflow is summarised. The toggle is per session (`panel.isBandOpen` in `$.state`).
 
 const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'marvin-progress', key: 'agents' } as const, [])
 const session = atom({ plugin: 'marvin-progress', key: 'session' } as const, { isMarvin: null })
-
-export const TASKS_PANE = 'marvin-tasks'
+const panel = atom({ plugin: 'marvin-progress', key: 'panel' } as const, PANEL_DEFAULT)
 
 const ACCENT = '#8f8cf4'
 const GREEN = '#3B9C5F'
@@ -135,302 +134,329 @@ export const rowMeta = (r: TaskRow): string => {
 
 export const stepLabel = (r: TaskRow): string => (r.step ? `${r.step.done}/${r.step.total}${r.step.note ? ` · ${r.step.note}` : ''}` : '')
 
-const statusWord = (r: TaskRow): string => {
-  const s = tr().tasks
-  return r.isFailed ? s.failed : s[r.status]
-}
-
-// ---------------------------------------------------------------------------
-// Desktop: a header drawing (title, the count, a bar with one segment per task, the legend)
-// and one drawing per task row, as the agents pane draws its rows.
-
 const svgOf = (W: number, H: number, body: string): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${PANE_CSS}${body}</svg>`
 
-const segColor = (r: TaskRow): { fill: string; cls: string; opacity: number } => {
-  if (r.status === 'done') return { fill: GREEN, cls: '', opacity: 1 }
-  if (r.isFailed) return { fill: RED, cls: '', opacity: 1 }
-  if (r.status === 'running') return { fill: ACCENT, cls: r.isLive ? ' class="live"' : '', opacity: r.isLive ? 1 : 0.55 }
-  return { fill: '', cls: ' class="k"', opacity: 1 }
+// ---------------------------------------------------------------------------
+// The band's own toggle: Show grows the band in place with the body below, Hide folds it.
+
+/** Shows the band's body, or hides it when shown; true when it ends up shown. */
+export async function toggleBand($: EngineInterface): Promise<boolean> {
+  const next = await update($, panel, p => ({ ...p, isBandOpen: !p.isBandOpen }))
+  return !!next.isBandOpen
 }
 
-export const headerHeightOf = (m: TasksModel): number => (m.title ? 92 : 66)
+/** Whether the band's body is shown (per session, in `$.state`). */
+export async function isBandOpen($: EngineInterface): Promise<boolean> {
+  return (await read($, panel)).isBandOpen === true
+}
 
-export function tasksHeaderSvg(W: number, m: TasksModel): string {
-  const s = tr().tasks
-  const top = m.title ? 26 : 0
-  const count = m.isFinished ? s.finished : m.label
-  const countW = count ? textWidth(count, 20) + 4 : 0
-  const title = m.title ? fitText(m.title, 14, Math.max(40, W - countW - 16)) : ''
-  // One segment per counted task (at least the total), drawn in plan order.
-  const n = Math.max(m.total, m.rows.length, 1)
-  const gap = n > 40 ? 1 : 3
-  const segW = Math.max(1, (W - gap * (n - 1)) / n)
-  const segs = Array.from({ length: n }, (_, i) => {
-    const r = m.rows[i]
-    const c = r ? segColor(r) : m.isFinished ? { fill: GREEN, cls: '', opacity: 1 } : { fill: '', cls: ' class="k"', opacity: 1 }
-    const x = i * (segW + gap)
-    return `<rect${c.cls} x="${mx(W, x, segW).toFixed(1)}" y="${top + 12}" width="${segW.toFixed(1)}" height="8" rx="${Math.min(4, segW / 2).toFixed(1)}"${c.fill ? ` fill="${c.fill}"` : ''}${c.opacity < 1 ? ` opacity="${c.opacity}"` : ''} data-state="${r ? r.status : 'none'}"/>`
+/** Cells the band's Show/Hide button takes, its frame included: the wider label, so the row does not shift. */
+export const toggleCells = (): number => Math.max(cells(tr().tasks.show), cells(tr().tasks.hide)) + 2
+
+// ---------------------------------------------------------------------------
+// Desktop: one drawing under the row, the usage band's language. Columns split by thin rules,
+// each headed by a small-caps label: the epic's count with a dot per task, the running
+// tasks as tiles with dotted step bars, then what waits and a faded strip of what closed.
+
+const caps = (W: number, x: number, y: number, text: string, w: number): string =>
+  `<text class="s" ${startText(W, x, y)} font-family="${FONT}" font-size="9.5" font-weight="700" letter-spacing="0.9">${xml(fitText(text.toLocaleUpperCase(), 10.5, w))}</text>`
+
+const dotColor = (r: TaskRow): string => (r.status === 'done' ? GREEN : r.isFailed ? RED : r.status === 'running' ? ACCENT : '')
+
+/** A dotted bar: `n` dots, the first `filled` in `color`, the rest the track's grey. */
+const dots = (W: number, x: number, y: number, n: number, colorOf: (i: number) => string, gap = 6.5, r = 2.1): string =>
+  Array.from({ length: n }, (_, i) => {
+    const c = colorOf(i)
+    return `<circle${c ? '' : ' class="k"'} cx="${mx(W, x + r + i * gap).toFixed(1)}" cy="${y}" r="${r}"${c ? ` fill="${c}"` : ''}/>`
   }).join('')
-  // The legend: one dot per state, its count beside it.
-  const items: [string, string, number][] = [
-    [GREEN, s.done, m.counts.done],
-    [ACCENT, s.running, m.counts.running],
-    ['', s.waiting, m.counts.waiting],
-  ]
-  let x = 0
-  const legend = items
-    .map(([c, word, k]) => {
-      const label = `${k} ${word}`
-      const dot = c ? `<circle cx="${mx(W, x + 4)}" cy="${top + 37}" r="4" fill="${c}"/>` : `<circle cx="${mx(W, x + 4)}" cy="${top + 37}" r="3.4" fill="none" stroke="${GREY}" stroke-width="1.3"/>`
-      const out = `${dot}<text class="s" ${startText(W, x + 13, top + 41)} font-family="${FONT}" font-size="11.5" font-variant-numeric="tabular-nums">${xml(label)}</text>`
-      x += 13 + textWidth(label, 11.5) + 16
-      return out
-    })
-    .join('')
-  const H = headerHeightOf(m)
-  return svgOf(
-    W,
-    H,
-    `${title ? `<text class="t" ${startText(W, 0, 17)} font-family="${FONT}" font-size="14" font-weight="600">${xml(title)}</text>` : ''}
-${count ? `<text ${endText(W, W, m.title ? 20 : top + 2 + 20)} font-family="${FONT}" font-size="20" font-weight="700" font-variant-numeric="tabular-nums" fill="${m.isFinished ? GREEN : ACCENT}">${xml(count)}</text>` : ''}
-${segs}${legend}
-<line class="ln" x1="0" y1="${H - 0.5}" x2="${W}" y2="${H - 0.5}"/>`,
-  )
+
+const more = (W: number, x: number, y: number, n: number, word: string): string =>
+  n > 0 ? `<text class="m" ${startText(W, x, y)} font-family="${FONT}" font-size="11">+${n} ${xml(word)}</text>` : ''
+
+const MAX_TILES = 3
+const MAX_STRIP = 8
+
+/** The running tasks, a live run's first (in plan order within each): the tiles shown lead with what moves. */
+const runningFirst = (m: TasksModel): TaskRow[] => {
+  const running = [...m.rows, ...m.extra].filter(r => r.status === 'running')
+  return [...running.filter(r => r.isLive), ...running.filter(r => !r.isLive)]
+}
+const MAX_LINES = 3
+const TILE_H = 38
+
+function progressColumn(W: number, x: number, w: number, m: TasksModel): { svg: string; h: number } {
+  const s = tr().tasks
+  const count = m.label === tr().done ? `${m.done}/${m.total}` : m.label || '—'
+  const color = m.isFinished ? GREEN : ACCENT
+  const n = Math.min(Math.max(m.total, m.rows.length), 24)
+  const caption = m.isFinished ? s.finished : `${m.counts.done} ${s.done} · ${m.counts.running} ${s.running} · ${m.counts.waiting} ${s.waiting}`
+  const svg = `${caps(W, x, 12, m.isFinished ? s.lastEpic : s.progress, w)}
+<text ${startText(W, x, 44, false)} font-family="${FONT}" font-size="26" font-weight="700" font-variant-numeric="tabular-nums" fill="${color}">${xml(count)}</text>
+<text class="m" ${startText(W, x + textWidth(count, 26) + 6, 44)} font-family="${FONT}" font-size="12">${xml(s.tasksWord)}</text>
+${dots(W, x, 58, n, i => (m.rows[i] ? dotColor(m.rows[i]!) : m.isFinished ? GREEN : ''), Math.min(6.5, (w - 6) / Math.max(1, n)))}
+<text class="m" ${startText(W, x, 76)} font-family="${FONT}" font-size="10.5">${xml(fitText(caption, 10.5, w))}</text>`
+  return { svg, h: 80 }
 }
 
-const ICON_X = 11
-const TEXT_X = 30
-
-const icon = (W: number, r: TaskRow, y: number): string => {
-  const x = mx(W, ICON_X)
-  if (r.status === 'done')
-    return `<circle cx="${x}" cy="${y}" r="9" fill="${GREEN}"/><path d="M${x - 4} ${y}l2.8 2.9 5.2-5.6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`
-  if (r.isFailed)
-    return `<circle cx="${x}" cy="${y}" r="9" fill="${RED}"/><path d="M${x - 3} ${y - 3}l6 6M${x + 3} ${y - 3}l-6 6" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>`
-  if (r.status === 'running')
-    return `<circle cx="${x}" cy="${y}" r="8.2" fill="none" stroke="${ACCENT}" stroke-width="1.6"${r.isLive ? '' : ' opacity="0.6"'}/><circle${r.isLive ? ' class="live"' : ''} cx="${x}" cy="${y}" r="3.6" fill="${ACCENT}"${r.isLive ? '' : ' opacity="0.6"'}/>`
-  return `<circle cx="${x}" cy="${y}" r="8.2" fill="none" stroke="${GREY}" stroke-width="1.4" stroke-dasharray="2.2 2.4"/>`
-}
-
-export const rowHeight = (r: TaskRow): number => (r.step ? 64 : 46)
-
-export function taskRowSvg(W: number, r: TaskRow): string {
-  const H = rowHeight(r)
-  const textW = W - TEXT_X - 4
-  // The size chip at the trailing edge of the first line.
-  const chip = r.size ? r.size.toUpperCase() : ''
-  const chipW = chip ? textWidth(chip, 10) + 12 : 0
-  const keyW = textWidth(r.key, 11.5) + 8
-  const titleRoom = Math.max(0, textW - keyW - (chip ? chipW + 8 : 0))
-  const isDone = r.status === 'done'
+function runningTile(W: number, x: number, y: number, w: number, r: TaskRow): string {
   const head = personaOf(r)
-  const meta = rowMeta(r)
-  const headW = head ? Math.min(textWidth(head, 11.5), textW) : 0
-  const metaRoom = Math.max(0, textW - headW - 14)
-  const step = stepLabel(r)
-  const barW = Math.min(140, Math.max(60, textW * 0.3))
-  const fillW = r.step ? Math.round((barW * r.step.done) / Math.max(1, r.step.total)) : 0
-  return svgOf(
-    W,
-    H,
-    `<g data-state="${r.status}${r.isFailed ? ' failed' : ''}${r.isLive ? ' live' : ''}">
-${icon(W, r, 17)}
-<g${isDone ? ' opacity="0.5"' : ''}>
-<text class="s" ${startText(W, TEXT_X, 21, false)} font-family="${FONT}" font-size="11.5" font-weight="600" font-variant-numeric="tabular-nums">${xml(r.key)}</text>
-${r.title ? `<text class="${isDone ? 's' : 't'}" ${startText(W, TEXT_X + keyW, 21)} font-family="${FONT}" font-size="13" font-weight="${isDone ? 500 : 600}">${xml(fitText(r.title, 13, titleRoom))}</text>` : ''}
-${chip ? `<rect class="k" x="${mx(W, W - chipW - 2, chipW)}" y="8" width="${chipW}" height="17" rx="8.5"/><text class="s" x="${mx(W, W - chipW / 2 - 2)}" y="20.5" text-anchor="middle" font-family="${FONT}" font-size="10" font-weight="700">${chip}</text>` : ''}
-<text ${startText(W, TEXT_X, 38)} font-family="${FONT}" font-size="11.5">${head ? `<tspan fill="${tierColor(r.tier)}">${xml(fitText(head, 11.5, textW))}</tspan>` : ''}${meta && metaRoom > 30 ? `<tspan class="m">${head ? '  ·  ' : ''}${xml(fitText(meta, 11.5, metaRoom))}</tspan>` : ''}</text>
-${
-  r.step
-    ? `<rect class="k" x="${mx(W, TEXT_X, barW)}" y="48" width="${barW}" height="5" rx="2.5"/><rect x="${mx(W, TEXT_X, fillW)}" y="48" width="${fillW}" height="5" rx="2.5" fill="${ACCENT}"/>
-<text class="s" ${startText(W, TEXT_X + barW + 10, 53)} font-family="${FONT}" font-size="11.5" font-variant-numeric="tabular-nums">${xml(fitText(step, 11.5, Math.max(0, textW - barW - 10)))}</text>`
-    : ''
+  const headW = head ? Math.min(textWidth(head, 10.5) + 8, w * 0.4) : 0
+  const keyW = textWidth(r.key, 11) + 6
+  const titleW = Math.max(0, w - 12 - keyW - headW)
+  const stepN = r.step ? Math.min(r.step.total, 12) : 0
+  const filled = r.step ? Math.round((stepN * r.step.done) / Math.max(1, r.step.total)) : 0
+  const after = r.step ? stepLabel(r) : rowMeta(r)
+  const afterX = x + 12 + (stepN ? stepN * 6.5 + 6 : 0)
+  return `<g data-state="running${r.isLive ? ' live' : ''}${r.isFailed ? ' failed' : ''}">
+<circle${r.isLive ? ' class="live"' : ''} cx="${mx(W, x + 4)}" cy="${y + 8}" r="3.5" fill="${r.isFailed ? RED : ACCENT}"${r.isLive ? '' : ' opacity="0.55"'}/>
+<text class="s" ${startText(W, x + 12, y + 12, false)} font-family="${FONT}" font-size="11" font-weight="600" font-variant-numeric="tabular-nums">${xml(r.key)}</text>
+<text class="t" ${startText(W, x + 12 + keyW, y + 12)} font-family="${FONT}" font-size="12.5" font-weight="600">${xml(fitText(r.title || r.key, 12.5, titleW))}</text>
+${head ? `<text ${endText(W, x + w, y + 12, true)} font-family="${FONT}" font-size="10.5" fill="${tierColor(r.tier)}">${xml(fitText(head, 10.5, headW - 8))}</text>` : ''}
+${stepN ? dots(W, x + 12, y + 26, stepN, i => (i < filled ? ACCENT : '')) : ''}
+${after ? `<text class="m" ${startText(W, afterX, y + 30)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${xml(fitText(after, 11, Math.max(0, x + w - afterX)))}</text>` : ''}
+</g>`
 }
-</g>
-</g>
-<line class="ln" x1="${mx(W, TEXT_X, W - TEXT_X)}" y1="${H - 0.5}" x2="${mx(W, W, 0)}" y2="${H - 0.5}"/>`,
-  )
+
+function runningColumn(W: number, x: number, w: number, m: TasksModel): { svg: string; h: number } {
+  const s = tr().tasks
+  const running = runningFirst(m)
+  const shown = running.slice(0, MAX_TILES)
+  const tiles = shown.map((r, i) => runningTile(W, x, 22 + i * TILE_H, w, r)).join('')
+  const empty = running.length === 0 ? `<text class="m" ${startText(W, x, 38)} font-family="${FONT}" font-size="12">${xml(s.nothingRunning)}</text>` : ''
+  const y = 22 + shown.length * TILE_H
+  const svg = `${caps(W, x, 12, `${s.running} · ${running.length}`, w)}${tiles}${empty}${more(W, x, y + 10, running.length - shown.length, s.more)}`
+  return { svg, h: Math.max(44, y + (running.length > shown.length ? 14 : 0)) }
+}
+
+const line = (W: number, x: number, y: number, w: number, r: TaskRow, faded: boolean): string => {
+  const mark = r.status === 'done' ? `<path d="M${mx(W, x)} ${y - 4}l2.6 2.7 4.8-5.2" fill="none" stroke="${GREEN}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>` : `<circle cx="${mx(W, x + 4)}" cy="${y - 4}" r="3.4" fill="none" stroke="${GREY}" stroke-width="1.2" stroke-dasharray="1.8 1.8"/>`
+  const keyW = textWidth(r.key, 11) + 6
+  return `<g data-state="${r.status}"${faded ? ' opacity="0.5"' : ''}>${mark}<text class="s" ${startText(W, x + 13, y, false)} font-family="${FONT}" font-size="11" font-weight="600">${xml(r.key)}</text><text class="t" ${startText(W, x + 13 + keyW, y)} font-family="${FONT}" font-size="11.5">${xml(fitText(r.title, 11.5, Math.max(0, w - 13 - keyW)))}</text></g>`
+}
+
+function queueColumn(W: number, x: number, w: number, m: TasksModel): { svg: string; h: number } {
+  const s = tr().tasks
+  const waiting = m.rows.filter(r => r.status === 'waiting')
+  const done = m.rows.filter(r => r.status === 'done')
+  const parts: string[] = []
+  let y = 12
+  if (waiting.length || !done.length) {
+    parts.push(caps(W, x, y, `${s.upNext} · ${waiting.length}`, w))
+    const shown = waiting.slice(0, MAX_LINES)
+    shown.forEach((r, i) => parts.push(line(W, x, y + 17 + i * 16, w, r, false)))
+    y += 17 + shown.length * 16
+    if (waiting.length > shown.length) {
+      parts.push(more(W, x, y, waiting.length - shown.length, s.more))
+      y += 14
+    }
+    y += 12
+  }
+  if (done.length) {
+    // Done collapses to a faded strip of ticked keys: x/y already counts them.
+    parts.push(caps(W, x, y, `${s.done} · ${done.length}`, w))
+    let cx = x
+    let n = 0
+    const strip: string[] = []
+    for (const r of done) {
+      const itemW = textWidth(r.key, 11) + 20
+      if (cx + itemW > x + w - 30) break
+      strip.push(`<path d="M${mx(W, cx)} ${y + 13}l2.6 2.7 4.8-5.2" fill="none" stroke="${GREEN}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><text class="s" ${startText(W, cx + 11, y + 17, false)} font-family="${FONT}" font-size="11">${xml(r.key)}</text>`)
+      cx += itemW
+      n++
+    }
+    parts.push(`<g data-state="done" opacity="0.5">${strip.join('')}</g>${done.length > n ? `<text class="m" ${startText(W, cx, y + 17)} font-family="${FONT}" font-size="11">+${done.length - n}</text>` : ''}`)
+    y += 22
+  }
+  return { svg: parts.join('\n'), h: y }
+}
+
+/** A finished epic's summary column: every task ticked, a few listed, the rest counted. */
+function doneColumn(W: number, x: number, w: number, m: TasksModel): { svg: string; h: number } {
+  const s = tr().tasks
+  const done = m.rows.filter(r => r.status === 'done')
+  const per = Math.max(1, Math.min(2, Math.floor(w / 220)))
+  const colW = (w - (per - 1) * 16) / per
+  const shown = done.slice(0, MAX_LINES * per)
+  const items = shown.map((r, i) => line(W, x + (i % per) * (colW + 16), 29 + Math.floor(i / per) * 16, colW, r, false)).join('')
+  const y = 29 + Math.ceil(shown.length / per) * 16 - 4
+  return { svg: `${caps(W, x, 12, `${s.done} · ${done.length}`, w)}${items}${more(W, x, y + 12, done.length - shown.length, s.more)}`, h: y + (done.length > shown.length ? 16 : 4) }
+}
+
+const PAD = 14
+const GAP = 22
+
+/** The band's body on the desktop: columns by width, the tallest setting the height (capped). */
+export function bodySvg(W: number, m: TasksModel): { svg: string; height: number } {
+  const finished = m.isFinished && m.counts.running === 0
+  type Col = (W: number, x: number, w: number, m: TasksModel) => { svg: string; h: number }
+  const cols: { fn: Col; w: number }[] = []
+  const inner = W - 2
+  if (finished) {
+    cols.push({ fn: progressColumn, w: Math.min(190, inner * 0.32) }, { fn: doneColumn, w: 0 })
+  } else if (inner >= 620) {
+    cols.push({ fn: progressColumn, w: 170 }, { fn: runningColumn, w: 0 }, { fn: queueColumn, w: Math.round(inner * 0.3) })
+  } else if (inner >= 400) {
+    cols.push({ fn: runningColumn, w: 0 }, { fn: queueColumn, w: Math.round(inner * 0.42) })
+  } else {
+    cols.push({ fn: runningColumn, w: 0 })
+  }
+  const fixed = cols.reduce((a, c) => a + c.w, 0) + GAP * (cols.length - 1)
+  const flex = Math.max(120, inner - fixed)
+  let x = 1
+  const drawn = cols.map((c, i) => {
+    const w = c.w || flex
+    const out = c.fn(W, x, w, m)
+    const rule = i > 0 ? `<line class="ln" x1="${mx(W, x - GAP / 2)}" y1="${PAD - 2}" x2="${mx(W, x - GAP / 2)}" y2="__H__"/>` : ''
+    x += w + GAP
+    return { svg: `${rule}<g transform="translate(0,${PAD})">${out.svg}</g>`, h: out.h }
+  })
+  const height = Math.min(170, Math.max(...drawn.map(d => d.h)) + PAD + 10)
+  const body = drawn.map(d => d.svg).join('\n').replace(/__H__/g, String(height - 8))
+  return { svg: svgOf(W, height, `<line class="ln" x1="0" y1="0.5" x2="${W}" y2="0.5"/>\n<g data-body="1">${body}</g>`), height }
+}
+
+/** The idle body (a Marvin session with nothing reported yet): the resting conductor and a hint. */
+export function idleBodySvg(W: number): { svg: string; height: number } {
+  const s = tr().tasks
+  const avatar = resolveAvatar('', 'orchestrator', currentRegistry())
+  const x = crabWidth(CRAB_SCALE) + 14
+  const height = 64
+  return {
+    svg: crabSvg(
+      W,
+      height,
+      `<line class="ln" x1="0" y1="0.5" x2="${W}" y2="0.5"/><g data-idle="1">${crab(mx(W, 0, crabWidth(CRAB_SCALE)), 16, avatar, false, false, CRAB_SCALE, isRtl())}
+${caps(W, x, 26, `${tr().marvin} · ${s.idle}`, W - x)}
+<text class="t" ${startText(W, x, 46)} font-family="${FONT}" font-size="12.5">${xml(fitText(s.idleHint, 12.5, W - x))}</text></g>`,
+    ),
+    height,
+  }
 }
 
 // ---------------------------------------------------------------------------
-// Terminal and mobile: the same view in text rows.
+// Terminal and mobile: the same body in text rows, capped to the band's room.
 
 type Ink = Pick<Elements['terminal'], 'Box' | 'Text'>
 
-const glyph = (r: TaskRow): { mark: string; color: string } =>
-  r.status === 'done' ? { mark: '✓', color: 'green' } : r.isFailed ? { mark: '✗', color: 'red' } : r.status === 'running' ? { mark: r.isLive ? '●' : '◐', color: ACCENT } : { mark: '○', color: 'gray' }
+const textDots = (done: number, total: number): string => {
+  const n = Math.min(total, 10)
+  const f = Math.round((n * done) / Math.max(1, total))
+  return '●'.repeat(f) + '·'.repeat(Math.max(0, n - f))
+}
 
-function textRow(ui: Ink, r: TaskRow, cols: number) {
+export function bodyText(ui: Ink, m: TasksModel | null, budget: number) {
   const { Box, Text } = ui
-  const g = glyph(r)
-  const isDone = r.status === 'done'
-  const head = personaOf(r)
-  const meta = rowMeta(r)
-  const barW = Math.max(6, Math.min(16, cols - 30))
-  return (
-    <Box key={`task-${r.key}`} flexDirection="column">
-      <Box flexDirection="row" gap={1}>
-        <Text color={g.color}>{g.mark}</Text>
-        {isDone ? <Text dimColor>{r.key}</Text> : <Text bold>{r.key}</Text>}
-        {r.title ? (
-          <Text wrap="truncate-end" dimColor={isDone}>
-            {r.title}
-          </Text>
-        ) : null}
-        {r.size ? <Text dimColor>{`[${r.size}]`}</Text> : null}
+  const s = tr().tasks
+  const label = (t: string) => (
+    <Text dimColor bold>
+      {t.toLocaleUpperCase()}
+    </Text>
+  )
+  if (!m) {
+    const conductor = resolveAvatar('', 'orchestrator', currentRegistry())
+    return (
+      <Box key="marvin-body" flexDirection="column">
+        <Text wrap="truncate-end">
+          <Text color={conductor.color}>{glyphOf(conductor.costume)}</Text>
+          <Text dimColor>{` ${s.idleHint}`}</Text>
+        </Text>
       </Box>
-      {head || meta ? (
-        <Text wrap="truncate-end">
+    )
+  }
+  const lines: RenderChildren[] = []
+  const strip = (rows: readonly TaskRow[], mark: string, color: string, dim: boolean) => [
+    ...rows.slice(0, MAX_STRIP).map(r => (
+      <Text key={`${mark}-${r.key}`} color={color} dimColor={dim}>
+        {`${mark} ${r.key}  `}
+      </Text>
+    )),
+    ...(rows.length > MAX_STRIP ? [<Text key={`${mark}-more`} dimColor>{`+${rows.length - MAX_STRIP}`}</Text>] : []),
+  ]
+  if (m.isFinished && m.counts.running === 0) {
+    const done = m.rows.filter(r => r.status === 'done')
+    lines.push(
+      <Text key="last" wrap="truncate-end">
+        {label(s.lastEpic)}
+        <Text color="green" bold>{`  ✓ ${m.done}/${m.total}`}</Text>
+        <Text dimColor>{`  ${m.title}`}</Text>
+      </Text>,
+      <Text key="done" wrap="truncate-end">
+        {label(`${s.done} · ${done.length}`)}
+        {'  '}
+        {strip(done, '✓', 'green', false)}
+      </Text>,
+    )
+  } else {
+    const running = runningFirst(m)
+    const waiting = m.rows.filter(r => r.status === 'waiting')
+    const done = m.rows.filter(r => r.status === 'done')
+    // Two rows go to the queue and the done strip; each running task takes two of the rest.
+    const tiles = Math.max(1, Math.min(MAX_TILES, Math.floor((budget - 3) / 2)))
+    lines.push(<Text key="run-h">{label(`${s.running} · ${running.length}`)}</Text>)
+    if (running.length === 0) lines.push(<Text key="run-none" dimColor>{`  ${s.nothingRunning}`}</Text>)
+    for (const r of running.slice(0, tiles)) {
+      const head = personaOf(r)
+      lines.push(
+        <Text key={`run-${r.key}`} wrap="truncate-end">
+          <Text color={r.isFailed ? 'red' : ACCENT}>{r.isLive ? '● ' : '◐ '}</Text>
+          <Text bold>{r.key}</Text>
+          {` ${r.title}`}
+          {head ? <Text color={tierColor(r.tier)}>{` · ${head}`}</Text> : null}
+        </Text>,
+        <Text key={`run-${r.key}-2`} wrap="truncate-end">
           {'  '}
-          {head ? isDone ? <Text dimColor>{head}</Text> : <Text color={tierColor(r.tier)}>{head}</Text> : null}
-          {meta ? <Text dimColor>{`${head ? ' · ' : ''}${meta}`}</Text> : null}
-        </Text>
-      ) : null}
-      {r.step ? (
-        <Text wrap="truncate-end">
+          {r.step ? <Text color={ACCENT}>{textDots(r.step.done, r.step.total)}</Text> : null}
+          <Text dimColor>{r.step ? ` ${stepLabel(r)}` : rowMeta(r)}</Text>
+        </Text>,
+      )
+    }
+    if (running.length > tiles) lines.push(<Text key="run-more" dimColor>{`  +${running.length - tiles} ${s.more}`}</Text>)
+    lines.push(
+      <Text key="next" wrap="truncate-end">
+        {label(`${s.upNext} · ${waiting.length}`)}
+        {'  '}
+        {waiting.slice(0, MAX_LINES).map(r => (
+          <Text key={`w-${r.key}`}>
+            <Text dimColor>○ </Text>
+            {`${r.key} ${r.title}   `}
+          </Text>
+        ))}
+        {waiting.length > MAX_LINES ? <Text dimColor>{`+${waiting.length - MAX_LINES} ${s.more}`}</Text> : null}
+      </Text>,
+    )
+    if (done.length) {
+      lines.push(
+        <Text key="done" wrap="truncate-end">
+          {label(`${s.done} · ${done.length}`)}
           {'  '}
-          <Text color={ACCENT}>{ctxBar((100 * r.step.done) / Math.max(1, r.step.total), barW)}</Text>
-          <Text dimColor>{` ${stepLabel(r)}`}</Text>
-        </Text>
-      ) : null}
+          {strip(done, '✓', 'green', true)}
+        </Text>,
+      )
+    }
+  }
+  return (
+    <Box key="marvin-body" flexDirection="column">
+      {lines}
     </Box>
   )
 }
 
-// ---------------------------------------------------------------------------
-
-/** The rows the view wants above the prompt: its header and two or three lines a task. */
-const rowsWanted = (m: TasksModel | null): number =>
-  !m ? 4 : Math.min(40, 4 + [...m.rows, ...m.extra].reduce((n, r) => n + 2 + (r.step ? 1 : 0), 0) + (m.extra.length ? 1 : 0))
-
-/** Opens the Details view with a dialog's manners (it takes the keys; Escape closes it). */
-export async function openTasks($: EngineInterface): Promise<void> {
-  const m = tasksModel(await read($, flow), await read($, agents), (await read($, session)).isMarvin === true)
-  await $.ui.open({ id: TASKS_PANE, title: tr().tasks.pane, focus: true, closeOnEscape: true, rows: rowsWanted(m), columns: 64 })
-}
-
-/** Opens the Details view, or closes it when it is up; true when it ends up open. */
-export async function toggleTasks($: EngineInterface): Promise<boolean> {
-  if ((await $.ui.panes()).some(p => p.id === TASKS_PANE)) {
-    await $.ui.close({ id: TASKS_PANE })
-    return false
-  }
-  await openTasks($)
-  return true
+/** What the band's body shows: the tasks model, or null for the idle card (a Marvin session, nothing reported). */
+export async function bodyModel($: EngineInterface): Promise<TasksModel | null> {
+  return tasksModel(await read($, flow), await read($, agents), (await read($, session)).isMarvin === true)
 }
 
 export function registerTasks(on: On): void {
+  // `/marvin-tasks` shows or hides the band's body, as its Show/Hide button does.
   on('command.run', { command: 'marvin-tasks' }, async ($, e) => {
     const s = tr().tasks
-    if ((e.args ?? '').trim() === 'open') {
-      await openTasks($)
+    const arg = (e.args ?? '').trim()
+    if (arg === 'open' || arg === 'show') {
+      if (!(await isBandOpen($))) await toggleBand($)
       return { text: s.opened }
     }
-    return { text: (await toggleTasks($)) ? s.opened : s.closed }
-  })
-
-  on('ui.render', { component: 'Pane', requestId: TASKS_PANE }, async ($, e) => {
-    const s = tr().tasks
-    // Read while drawing, so a new publish of marvin's registry (tiers) draws the view again.
-    await refreshRegistry($)
-    const isMarvin = (await read($, session)).isMarvin === true
-    const m = tasksModel(await read($, flow), await read($, agents), isMarvin)
-    const ui = $.ui.resolve(e)
-    const { Box, Text } = ui
-    if (!m) {
-      if (!isMarvin) return <Text dimColor>{s.none}</Text>
-      // A Marvin session with nothing reported yet: the idle card, as the band's idle row.
-      const conductor = resolveAvatar('', 'orchestrator', currentRegistry())
-      const word = `${tr().marvin} · ${s.idle}`
-      if (e.surface === 'desktop' && 'Svg' in ui) {
-        const { Svg } = ui
-        const W = Math.max(260, Math.min(900, (e.props.bodyColumns || 60) * 8 - 8))
-        return <Svg key="tasks-idle" source={idleCardSvg(W, conductor, word, s.idleHint)} alt={`${word}. ${s.idleHint}`} width={W} height={IDLE_H} />
-      }
-      return (
-        <Box flexDirection="column">
-          <Text>
-            <Text color={conductor.color}>{glyphOf(conductor.costume)}</Text>
-            <Text bold>{` ${word}`}</Text>
-          </Text>
-          <Text dimColor wrap="truncate-end">
-            {s.idleHint}
-          </Text>
-        </Box>
-      )
-    }
-    const align = isRtl() ? 'flex-end' : undefined
-
-    if (e.surface === 'desktop' && 'Svg' in ui) {
-      const { Svg } = ui
-      const W = Math.max(260, Math.min(900, (e.props.bodyColumns || 60) * 8 - 8))
-      const alt = `${m.title ? `${m.title}: ` : ''}${m.isFinished ? s.finished : m.label}, ${m.counts.done} ${s.done}, ${m.counts.running} ${s.running}, ${m.counts.waiting} ${s.waiting}`
-      const header = <Svg key="tasks-header" source={tasksHeaderSvg(W, m)} alt={alt} width={W} height={headerHeightOf(m)} />
-      // Minimized to a widget (the desktop app's small form; clicks may not reach it): the header alone.
-      if ((e.props.placement as string) === 'widget') return header
-      const row = (r: TaskRow) => (
-        <Svg
-          key={`task-${r.key}`}
-          source={taskRowSvg(W, r)}
-          alt={[r.key, r.title, r.size, personaOf(r), statusWord(r), rowMeta(r), stepLabel(r)].filter(Boolean).join(', ')}
-          width={W}
-          height={rowHeight(r)}
-        />
-      )
-      return (
-        <Box flexDirection="column" alignItems={align}>
-          {header}
-          {m.rows.length === 0 ? <Text dimColor>{s.empty}</Text> : m.rows.map(row)}
-          {m.extra.length > 0 ? <Text dimColor>{`${s.unplanned} · ${m.extra.length}`}</Text> : null}
-          {m.extra.map(row)}
-        </Box>
-      )
-    }
-
-    const cols = Math.max(24, e.props.bodyColumns || 60)
-    const barW = Math.max(8, Math.min(24, cols - 30))
-    const total = Math.max(m.total, 1)
-    const count = m.isFinished ? s.finished : m.label
-    return (
-      <Box flexDirection="column">
-        {m.title ? (
-          <Text bold wrap="truncate-end">
-            {m.title}
-          </Text>
-        ) : null}
-        <Text wrap="truncate-end">
-          <Text color={m.isFinished ? 'green' : ACCENT}>{ctxBar(m.isFinished ? 100 : (100 * m.done) / total, barW)}</Text>
-          {count ? <Text bold>{` ${count}`}</Text> : null}
-          <Text dimColor>{'  '}</Text>
-          <Text color="green">{`✓ ${m.counts.done}`}</Text>
-          <Text dimColor>{` ${s.done}  `}</Text>
-          <Text color={ACCENT}>{`● ${m.counts.running}`}</Text>
-          <Text dimColor>{` ${s.running}  ○ ${m.counts.waiting} ${s.waiting}`}</Text>
-        </Text>
-        <Box flexDirection="column" marginTop={1}>
-          {m.rows.length === 0 ? <Text dimColor>{s.empty}</Text> : m.rows.map(r => textRow(ui, r, cols))}
-          {m.extra.length > 0 ? <Text dimColor>{`${s.unplanned} · ${m.extra.length}`}</Text> : null}
-          {m.extra.map(r => textRow(ui, r, cols))}
-        </Box>
-      </Box>
-    )
+    return { text: (await toggleBand($)) ? s.opened : s.closed }
   })
 }
 
-const IDLE_H = 60
-
-/** The Details view's idle card: the resting conductor, `Marvin · idle` and a one-line hint. */
-export function idleCardSvg(W: number, avatar: ReturnType<typeof resolveAvatar>, word: string, hint: string): string {
-  const x = crabWidth(CRAB_SCALE) + 14
-  return crabSvg(
-    W,
-    IDLE_H,
-    `<g data-idle="1">${crab(mx(W, 0, crabWidth(CRAB_SCALE)), 10, avatar, false, false, CRAB_SCALE, isRtl())}
-<text class="t" ${startText(W, x, 26)} font-family="${FONT}" font-size="14" font-weight="600">${xml(word)}</text>
-<text class="s" ${startText(W, x, 45)} font-family="${FONT}" font-size="12">${xml(fitText(hint, 12, W - x))}</text></g>`,
-  )
-}
-
-/** Cells the band's Details button takes, its frame included. */
-export const detailsCells = (): number => cells(tr().tasks.details) + 2

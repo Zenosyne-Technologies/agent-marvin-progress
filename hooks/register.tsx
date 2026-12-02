@@ -146,7 +146,7 @@ export const register: Register = (on, options) => {
     })
     await $.command.register({
       name: 'marvin-tasks',
-      description: "Show or hide the epic's tasks behind the band's x/y count: each task's state, size, persona and live steps",
+      description: "Show or hide the band's details under the progress row: the tasks behind its x/y, running, up next and done",
     })
     await $.command.register({
       name: 'marvin-fleet',
