@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.1] — 2026-12-02
+
+### Changed
+- Details is now **Show**/**Hide** at the right end of the band, which grows the band in place (the usage band's way) instead of opening a pane: the tasks behind `x/y` sit directly under the progress row in columns under small-caps labels: Progress (the count, a dot per task), Running (tiles with dotted step bars, live first), Up next, and Done as a faded strip. The height is capped and overflow summarised as `+n more`. Kept per session in `$.state`.
+- The idle band's Show grows it to the last epic's summary, or to the idle card before any epic.
+- `/marvin-tasks` toggles the band's details instead of a pane.
+
+### Removed
+- The Details pane (`marvin-tasks`). `/marvin-agents` and the agents panel are unchanged.
+
 ## [0.3.0] — 2026-12-02
 
 ### Added
