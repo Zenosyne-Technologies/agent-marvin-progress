@@ -54,6 +54,10 @@ export type BandModel = {
   hasBar: boolean
   isFinished: boolean
   active: string
+  /**
+   * What is still in play: the runs going now plus the open tasks no run is on (waiting, or
+   * between gates). Closed tasks and finished runs are not counted (`x/y` measures those).
+   */
   crew: number
   isWorking: boolean
   /** The crab the row draws: the newest running run's, else the main session's conductor. */
@@ -189,6 +193,10 @@ const bandAvatar = (list: readonly AgentRun[]): Avatar => {
   return run ? resolveAvatar(run.type, tierOfRun(run), currentRegistry()) : resolveAvatar('', 'orchestrator', currentRegistry())
 }
 
+/** The runs still in play: running, and not on a task already reported closed. */
+export const liveRuns = (list: readonly AgentRun[], f: Flow | null): AgentRun[] =>
+  list.filter(a => a.status === 'running' && !(a.link && f?.closed.includes(a.link.key)))
+
 /** The row's content, or null when this mod has nothing to show. */
 export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: boolean, pending: number): BandModel | null {
   const states = isMarvin ? taskStates(list, f) : []
@@ -197,7 +205,10 @@ export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: b
   if (!f && !(isMarvin && (activeText || pending > 0))) return null
   const total = f ? totalOf(f) : 0
   const inFlight = states.filter(s => s.status === 'running').length + pending
-  const planned = f ? f.tasks.filter(t => !list.some(a => a.link?.key === t.key) && !f.closed.includes(t.key)).length : 0
+  // Only what is in play sits beside the crab: closed tasks and finished runs drop off the band.
+  const live = liveRuns(list, f)
+  const busy = new Set(live.map(a => a.link?.key).filter(Boolean))
+  const open = f && !f.isFinished ? f.tasks.filter(t => !f.closed.includes(t.key) && !busy.has(t.key)).length : 0
   return {
     milestone: f?.milestone ?? '',
     epic: f?.epic ?? '',
@@ -208,9 +219,9 @@ export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: b
     hasBar: !!f && (total > 0 || f.isFinished),
     isFinished: !!f?.isFinished,
     active: activeText,
-    crew: list.length + planned,
-    isWorking: list.some(a => a.status === 'running'),
-    avatar: bandAvatar(list),
+    crew: live.length + open,
+    isWorking: live.length > 0,
+    avatar: bandAvatar(live),
   }
 }
 
