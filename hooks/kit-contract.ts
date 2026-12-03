@@ -1,4 +1,4 @@
-// Vendored verbatim from marvin's hooks/progress/contract.ts (kit commit 94aa8e495e5def7742eb3f006b076c8a8c853e4c); update by copying, never by editing.
+// Vendored verbatim from marvin's hooks/progress/contract.ts (kit commit dacc6b580d411504a799e31582dad135cc05b1c9); update by copying, never by editing.
 // Everything below this header is that file byte for byte (kit-contract.test.ts holds the mod's derived values to it).
 
 // The progress-panel contract: pure data, no `$`, exports only. The kit side of the seam with the optional
@@ -69,3 +69,9 @@ export const STEP_TEXT =
 // draws [mine][next], the open-questions sidebar [next][mine]. 2.1.330+: one row per plugin in an
 // `AbovePromptList`; progress's list hook moves its row first, marvin's moves its row last.
 export const BAND_ORDER = { progress: 'first', questions: 'last' } as const
+
+// The fleet role marker's `mode=` line (`<git-dir>/marvin-fleet`; prose owner progress-panel.md): an exact
+// `mode=sub` marks sub-session mode; absent or any other value reads as fleet. The mod vendors this file.
+export const MARKER_MODES = ['fleet', 'sub'] as const
+// The fleet pane's title under `mode=sub` is `Sub-sessions · <milestone>`.
+export const SUB_PANE_TITLE = 'Sub-sessions'

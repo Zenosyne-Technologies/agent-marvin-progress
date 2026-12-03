@@ -50,20 +50,30 @@ export const cap = (s: string, max = CAP): string => clip(s.replace(UNSAFE_ALL, 
 // ---------------------------------------------------------------------------
 // The marker and the git-dir.
 
-export type Marker = { role: 'child' | 'master'; epic?: string }
+/** The marker's modes, as marvin's contract lists them (`MARKER_MODES`; kit-contract.test.ts holds them equal). */
+export const MOD_MODES = ['fleet', 'sub'] as const
+export type Mode = (typeof MOD_MODES)[number]
 
-/** fleet.md's marker: `role=child` + `epic=<KEY>`, or `role=master`; anything else is null. */
+export type Marker = { role: 'child' | 'master'; epic?: string; mode: Mode }
+
+/**
+ * fleet.md's marker: `role=child` + `epic=<KEY>`, or `role=master`; anything else is null.
+ * Its `mode` is `sub` only for an exact `mode=sub` line (no spaces, no other case: the kit's
+ * `grep -qx`), and `fleet` for no mode line or any other.
+ */
 export function parseMarker(text: string): Marker | null {
   const kv = new Map<string, string>()
-  for (const line of text.split(/\r?\n/)) {
+  const lines = text.split(/\r?\n/)
+  for (const line of lines) {
     const m = /^\s*([a-z]+)\s*=\s*(.*?)\s*$/.exec(line)
     if (m?.[1] && m[2] !== undefined && !kv.has(m[1])) kv.set(m[1], m[2])
   }
+  const mode: Mode = lines.includes('mode=sub') ? 'sub' : 'fleet'
   const role = kv.get('role')
-  if (role === 'master') return { role }
+  if (role === 'master') return { role, mode }
   if (role !== 'child') return null
   const epic = kv.get('epic') ?? ''
-  return EPIC_KEY.test(epic) && epic.length <= KEY_CAP ? { role, epic } : { role }
+  return EPIC_KEY.test(epic) && epic.length <= KEY_CAP ? { role, epic, mode } : { role, mode }
 }
 
 const trimDir = (p: string): string => (p.length > 1 ? p.replace(/[\\/]+$/, '') : p)
