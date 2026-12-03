@@ -1,12 +1,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
-import type { AgentRun, FleetRow, Snapshot } from '../../types'
+import type { AgentRun, FleetRow, Ram, Snapshot } from '../../types'
 import { MOD_COSTUMES } from '../avatar'
 import { QUESTIONS_SHAPE } from '../kit-literals'
 import { GATES } from '../runpath'
 import { ALL_VALUES } from '../verdict'
-import { FLEET_DEFAULT, marvinSession, tr } from '../state'
+import { FLEET_DEFAULT, fleetTitle, marvinSession } from '../state'
 import { CAP, EPIC_KEY, KEY_CAP, LABEL_CAP, MARKER, MAX_AGENTS, MAX_NUM, ROUND_CAP, STATUS_FILE, UNSAFE, cap, ownGitDir, parseMarker, readMarker } from './writer'
 
 export type { FleetRow } from '../../types'
@@ -18,6 +18,7 @@ export type { FleetRow } from '../../types'
 // never handed to the master's model (no tool result, no prompt, no context).
 
 const fleet = atom({ plugin: 'marvin-progress', key: 'fleet' } as const, FLEET_DEFAULT)
+const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
 // marvin keeps its questions list SHAPED (`{ shape, value }` in the store): read through an
 // atom naming the same tag, which unwraps it; a raw `$.state.get` would see the wrapper. A
 // stored value under another tag reads as the initial (no questions). `marvin.personas`, by
@@ -28,6 +29,12 @@ export const POLL_MS = 5000
 export const STALE_MS = 180_000
 export const FLEET_PANE = 'marvin-fleet'
 const MAX_FILE = 256 * 1024
+export const RESOURCE_FILE = 'marvin-resource.json'
+const MAX_RESOURCE = 64 * 1024
+/** Units remembered for the band under `mode=sub`; worktree rows the snapshot may list; a string the gate may write before it is clipped. */
+const MAX_UNITS = 200
+const MAX_WORKTREES = 200
+const MAX_RAW = 1024
 
 // ---------------------------------------------------------------------------
 // The schema, checked strictly: a field past its cap, of the wrong kind or out of its
@@ -72,6 +79,68 @@ export function checkSnapshot(raw: unknown): Snapshot | null {
   if (!(num(s.ctx_pct) && s.ctx_pct <= 100 && num(s.est_cost_usd) && str(s.rate_label, LABEL_CAP))) return null
   if (!STATES.includes(s.state as never) || !optStr(s.blocked)) return null
   return s as unknown as Snapshot
+}
+
+// ---------------------------------------------------------------------------
+// The resource gate's snapshot (marvin's marvin-resource-gate.sh writes it into the main
+// checkout's git-dir; the mod never runs the script). Checked as strictly as a status file:
+// a field of the wrong kind, a number out of range, an unsafe character or a list past its
+// bound refuses the whole file. Only length differs: the gate writes the holder's command
+// whole, so a string up to 1 KiB stands and is clipped to the cap. Data for the pane only.
+
+const pct = (v: unknown): v is number => num(v) && v <= 100
+const raw = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_RAW && !UNSAFE.test(v)
+const mem = (v: unknown): { total_mb: number; free_mb: number; free_pct: number } | null =>
+  isObj(v) && num(v.total_mb) && num(v.free_mb) && pct(v.free_pct) ? { total_mb: v.total_mb, free_mb: v.free_mb, free_pct: v.free_pct } : null
+
+/** A parsed resource snapshot as `Ram`, or null when anything in it fails its check. */
+export function checkRam(s: unknown): Ram | null {
+  if (!isObj(s) || s.v !== 1 || !num(s.updated) || !pct(s.floor_pct) || !pct(s.run_max_pct)) return null
+  const host = mem(s.host)
+  const vm = s.vm === null ? null : mem(s.vm)
+  if (!host || (s.vm !== null && !vm)) return null
+  const q = s.queue
+  if (!isObj(q) || !num(q.waiters)) return null
+  const h = q.holder
+  if (h !== null && !(isObj(h) && raw(h.project) && raw(h.worktree) && raw(h.cmd) && num(h.since))) return null
+  if (!(num(s.slots) && s.slots >= 1 && s.slots <= 3)) return null
+  if (!Array.isArray(s.stacks) || s.stacks.length > 3 || !s.stacks.every(t => isObj(t) && raw(t.project) && raw(t.owner) && num(t.since))) return null
+  if (!Array.isArray(s.worktrees) || s.worktrees.length > MAX_WORKTREES) return null
+  if (!s.worktrees.every(w => isObj(w) && raw(w.project) && raw(w.owner) && num(w.mb) && pct(w.pct) && typeof w.over === 'boolean')) return null
+  return {
+    v: 1,
+    updated: s.updated,
+    floor_pct: s.floor_pct,
+    run_max_pct: s.run_max_pct,
+    host,
+    vm,
+    queue: { holder: h === null ? null : { project: cap(h.project as string), worktree: cap(h.worktree as string), cmd: cap(h.cmd as string), since: h.since as number }, waiters: q.waiters },
+    slots: s.slots,
+    stacks: (s.stacks as Obj[]).map(t => ({ project: cap(t.project as string), owner: cap(t.owner as string), since: t.since as number })),
+    worktrees: (s.worktrees as Obj[]).map(w => ({ project: cap(w.project as string), owner: cap(w.owner as string), mb: w.mb as number, pct: w.pct as number, over: w.over as boolean })),
+  }
+}
+
+/** The gate's snapshot in `<root>/.git`, or null: none there, a link, past 64 KiB, or failing its check. */
+export async function readResource($: EngineInterface, root: string): Promise<Ram | null> {
+  const path = `${root.replace(/\/+$/, '')}/.git/${RESOURCE_FILE}`
+  try {
+    const st = await $.fs.stat(path, { resolve: true })
+    if (st.isLink || st.kind !== 'file' || st.size > MAX_RESOURCE) return null
+    const text = await $.fs.read(path)
+    return typeof text === 'string' && text.length <= MAX_RESOURCE ? checkRam(JSON.parse(text)) : null
+  } catch {
+    return null
+  }
+}
+
+/** Each row with its worktree's reading: the snapshot's worktree whose owner starts with `<epic>-` (a sub-session's `<KEY>-<slug>`). */
+export function withRam(rows: readonly FleetRow[], ram: Ram | null): FleetRow[] {
+  return rows.map(r => {
+    const row: FleetRow = { epic: r.epic, snapshot: r.snapshot, stale: r.stale, questions: r.questions }
+    const w = ram?.worktrees.find(t => t.owner.startsWith(`${r.epic}-`))
+    return w ? { ...row, ram: { mb: w.mb, pct: w.pct, over: w.over } } : row
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -187,11 +256,12 @@ let isAutoOpened = false
 async function poll($: EngineInterface): Promise<void> {
   try {
     const dir = ownGitDir()
-    const isMaster = !!dir && (await readMarker($, dir))?.role === 'master'
-    if (!isMaster) {
-      if ((await read($, fleet)).isMaster) await update($, fleet, f => ({ ...f, isMaster: false, rows: [], dropped: [] }))
+    const own = dir ? await readMarker($, dir) : null
+    if (own?.role !== 'master') {
+      if ((await read($, fleet)).isMaster) await update($, fleet, f => ({ ...f, isMaster: false, rows: [], dropped: [], mode: 'fleet' as const, ram: null, unitKeys: [] }))
       return
     }
+    const mode = own.mode
     let root = ''
     try {
       root = (await $.session.repo())?.root ?? ''
@@ -199,10 +269,17 @@ async function poll($: EngineInterface): Promise<void> {
       root = ''
     }
     const got = root ? await readFleet($, root) : { rows: [], dropped: [] }
-    await update($, fleet, f => ({ ...f, isMaster: true, rows: got.rows, dropped: got.dropped }))
+    const ram = root ? await readResource($, root) : null
+    await update($, fleet, f => {
+      // Under `mode=sub` every unit seen stays one for the band, its worktree swept or not.
+      const seen = mode === 'sub' && f.mode === 'sub' ? (f.unitKeys ?? []) : []
+      const unitKeys = mode === 'sub' ? [...new Set([...seen, ...got.rows.map(r => r.epic)])].slice(-MAX_UNITS) : []
+      return { ...f, isMaster: true, rows: withRam(got.rows, ram), dropped: got.dropped, mode, ram, unitKeys }
+    })
     if (!isAutoOpened) {
       isAutoOpened = true
-      void $.ui.open({ id: FLEET_PANE, title: tr().fleet.pane }).then(undefined, () => undefined)
+      const title = fleetTitle({ mode }, (await read($, flow))?.milestone ?? '')
+      void $.ui.open({ id: FLEET_PANE, title }).then(undefined, () => undefined)
     }
   } catch {
     // A failed poll keeps the last view; the next one tries again.

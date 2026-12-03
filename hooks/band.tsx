@@ -27,7 +27,9 @@ import { bodyModel, bodySvg, bodyText, idleBodySvg, isBandOpen, toggleBand, togg
 // Claude Code's own placeholder ({ type: 'engine' }) is dropped, never nested: the desktop
 // drops a band that nests it. Nothing to show means `next(e)` comes back unchanged. In a
 // fleet master the segment also carries `Fleet N epics · done/total · ⚑n blocked` (its press
-// opens the fleet pane), still before the questions segment.
+// opens the fleet pane), still before the questions segment. Under `mode=sub` the orchestrator's
+// tasks are its units (a task whose key is a sub-session's epic, once seen) and its own small
+// tasks: the label reads `units x/y · a/b`, the units first, then its own.
 //
 // Since 0.3.0 the segment has no close: it shows whenever the session has progress (a
 // reported flow, or a Marvin worker's task) and leaves only when there is none. The engine's
@@ -66,6 +68,8 @@ export type BandModel = {
   isIdle: boolean
   /** On the idle row: the epic this session last finished, `Epic ✓ 6/6`; '' when none. */
   last: string
+  /** Under `mode=sub`: the flow's tasks that are units, how many closed; `label` then counts the own tasks. */
+  units?: { done: number; total: number }
 }
 
 type Fit = { title: string; label: string }
@@ -232,12 +236,23 @@ const idleModel = (f: Flow | null): BandModel => ({
   last: f?.isFinished ? lastLabel(f) : '',
 })
 
+// The flow's units (tasks keyed by a sub-session's epic) and its own tasks, each `done/total`.
+const splitUnits = (f: Flow, unitKeys: ReadonlySet<string>): { units: { done: number; total: number }; own: { done: number; total: number } } | null => {
+  const keys = f.tasks.map(t => t.key).filter(k => unitKeys.has(k))
+  if (keys.length === 0) return null
+  const units = { done: keys.filter(k => f.closed.includes(k)).length, total: keys.length }
+  const ownDone = Math.max(0, f.done - units.done)
+  return { units, own: { done: ownDone, total: Math.max(totalOf(f) - units.total, ownDone) } }
+}
+
 /**
  * The row's content, or null when this mod has nothing to show. A Marvin session always has
  * a row: with nothing in play (no flow yet, or the epic finished and nothing still running)
- * it is the idle row. Anywhere else the band shows only while there is progress.
+ * it is the idle row. Anywhere else the band shows only while there is progress. `unitKeys`
+ * (under `mode=sub` only): the epics of the sub-sessions seen; a task so keyed is a unit,
+ * counted apart from the orchestrator's own tasks.
  */
-export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: boolean, pending: number): BandModel | null {
+export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: boolean, pending: number, unitKeys?: ReadonlySet<string>): BandModel | null {
   const states = isMarvin ? taskStates(list, f) : []
   const active = activeTask(list, states)
   const activeText = active ? taskLabel(list, active) : pending > 0 ? `${pending} ${tr().dispatching}` : ''
@@ -251,10 +266,14 @@ export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: b
   const known = knownKeys(f)
   const busy = new Set(live.map(a => runKey(a, known)).filter(Boolean))
   const open = f && !f.isFinished ? f.tasks.filter(t => !f.closed.includes(t.key) && !busy.has(t.key)).length : 0
+  const split = f && unitKeys?.size ? splitUnits(f, unitKeys) : null
+  const label = !split
+    ? flowLabel(f, tr().done)
+    : [`${tr().fleet.units} ${split.units.done}/${split.units.total}`, f?.isFinished ? tr().done : split.own.total ? `${split.own.done}/${split.own.total}` : ''].filter(Boolean).join(' · ')
   return {
     milestone: f?.milestone ?? '',
     epic: f?.epic ?? '',
-    label: flowLabel(f, tr().done),
+    label,
     ratio: ratio(f),
     reach: total ? Math.min(1, ((f?.done ?? 0) + inFlight) / total) : 0,
     total,
@@ -266,6 +285,7 @@ export function bandModel(f: Flow | null, list: readonly AgentRun[], isMarvin: b
     avatar: bandAvatar(live),
     isIdle: false,
     last: '',
+    ...(split ? { units: split.units } : {}),
   }
 }
 
@@ -332,8 +352,10 @@ export function registerBand(on: On): void {
     const f = await read($, flow)
     const list = await read($, agents)
     const isMarvin = (await read($, session)).isMarvin === true
-    const m = bandModel(f, list, isMarvin, await read($, inflight))
-    const fl = fleetLabel(await read($, fleet))
+    const fs = await read($, fleet)
+    const units = fs.isMaster && fs.mode === 'sub' ? new Set(fs.unitKeys ?? []) : undefined
+    const m = bandModel(f, list, isMarvin, await read($, inflight), units)
+    const fl = fleetLabel(fs)
     if (!m && !fl) return next(e)
     const drawn = await Promise.resolve(next(e)).catch(() => null)
     const beneath = drawn && typeof drawn === 'object' && (drawn as El).type !== 'engine' ? drawn : null

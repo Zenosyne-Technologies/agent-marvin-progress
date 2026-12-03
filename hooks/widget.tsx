@@ -125,13 +125,14 @@ export function registerWidget(on: On): void {
     const s = tr()
     await refreshRegistry($)
     const g = glanceOf(await read($, flow), await read($, agents))
-    const isMaster = (await read($, fleet)).isMaster
+    const fl = await read($, fleet)
+    const isMaster = fl.isMaster
     const ui = $.ui.resolve(e)
     const { Box, Text, Button } = ui
     const buttons = (
       <Box key="marvin-widget-buttons" flexDirection="row" gap={1}>
         <Button key="marvin-widget-agents" label={s.widget.agents} plain onPress={() => openPane($)} />
-        {isMaster ? <Button key="marvin-widget-fleet" label={s.fleet.pane} plain onPress={() => openFleet($).then(() => undefined)} /> : null}
+        {isMaster ? <Button key="marvin-widget-fleet" label={fl.mode === 'sub' ? s.fleet.sub : s.fleet.pane} plain onPress={() => openFleet($).then(() => undefined)} /> : null}
       </Box>
     )
     if (e.surface !== 'terminal' && 'Svg' in ui) {

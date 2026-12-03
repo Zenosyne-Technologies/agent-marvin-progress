@@ -73,10 +73,25 @@ test('fleet: atomic, no mv falls back', async ($, on) => {
 })
 
 test('fleet: marker', () => {
-  expect(parseMarker('role=child\nepic=AOS-12\n')).toEqual({ role: 'child', epic: 'AOS-12' })
-  expect(parseMarker('role=child\nepic=../etc\n')).toEqual({ role: 'child' })
-  expect(parseMarker('role=master\n')).toEqual({ role: 'master' })
+  expect(parseMarker('role=child\nepic=AOS-12\n')).toEqual({ role: 'child', epic: 'AOS-12', mode: 'fleet' })
+  expect(parseMarker('role=child\nepic=../etc\n')).toEqual({ role: 'child', mode: 'fleet' })
+  expect(parseMarker('role=master\n')).toEqual({ role: 'master', mode: 'fleet' })
   expect(parseMarker('role=admin\n')).toBeNull()
+})
+
+// The kit's `mode=` line (progress-panel.md, "Fleet and sub-session seam"): an exact `mode=sub` line only.
+test('marker: mode=sub parsed', () => {
+  expect(parseMarker('role=child\nepic=AOS-12\nmode=sub\n')).toEqual({ role: 'child', epic: 'AOS-12', mode: 'sub' })
+  expect(parseMarker('mode=sub\r\nrole=master\r\n')).toEqual({ role: 'master', mode: 'sub' })
+  // A mode line names no role: alone it is still no marker this mod reads.
+  expect(parseMarker('mode=sub\n')).toBeNull()
+})
+
+test('marker: no mode → fleet', () => {
+  expect(parseMarker('role=master\n')?.mode).toBe('fleet')
+  // Strict as the kit's `grep -qx 'mode=sub'`: no spaces round `=`, no other case, no other value.
+  for (const line of ['mode=fleet', 'mode = sub', ' mode=sub', 'mode=sub ', 'mode=SUB', 'Mode=sub', 'mode=subs', 'mode=', '#mode=sub'])
+    expect(parseMarker(`role=master\n${line}\n`)?.mode).toBe('fleet')
 })
 
 // A permission ⚑ only when a person is shown the prompt: the check's `approver` is a person

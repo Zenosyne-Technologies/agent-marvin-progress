@@ -14,7 +14,7 @@ import { readRegistry, tierOf } from './registry'
 // atoms it uses itself; the defaults live here, once.
 export const PANEL_DEFAULT: Panel = { isCompact: false, isDoneCollapsed: false, autoOpenedFor: '' }
 export const PRICING_DEFAULT: Pricing = { rates: [], label: BUILTIN_LABEL, isLoaded: false, isRetried: false }
-export const FLEET_DEFAULT: Fleet = { isMaster: false, rows: [], dropped: [], expanded: null }
+export const FLEET_DEFAULT: Fleet = { isMaster: false, rows: [], dropped: [], expanded: null, mode: 'fleet', ram: null, unitKeys: [] }
 export const MAIN_DEFAULT: MainLoop = { ctxPct: 0, isBusy: false, blocked: null, blockedBy: null }
 
 const now = atom({ plugin: 'marvin-progress', key: 'now' } as const, 0)
@@ -29,6 +29,9 @@ export const PANE = 'marvin-agents'
 
 export type Lang = 'en' | 'ru' | 'he'
 
+/** The sub-session pane's title word in English: marvin's `SUB_PANE_TITLE` (kit-contract.test.ts holds them equal). */
+export const SUB_TITLE_EN = 'Sub-sessions'
+
 const STRINGS = {
   en: {
     pane: 'Agents', cost: 'Cost', costEst: 'Cost (est.)', tokens: 'Tokens', time: 'Time', collapse: 'Collapse', expand: 'Expand',
@@ -42,6 +45,7 @@ const STRINGS = {
       idle: 'idle', stale: 'stale', noData: 'no data', skipped: 'Skipped', empty: 'No child epics yet.', more: 'more', agents: 'agents',
       opened: 'Fleet pane opened.', closed: 'Fleet pane closed.', notMaster: 'This session is not a fleet master: there is no fleet view.',
       questions: 'Open /marvin-questions for the questions.',
+      sub: SUB_TITLE_EN, units: 'units', unit: 'sub-session', ram: 'RAM', over: 'over budget',
     },
     detail: {
       details: 'Details', hide: 'Hide', task: 'Task', dispatch: 'Dispatch', gate: 'Gate', persona: 'Persona', model: 'Model',
@@ -70,6 +74,7 @@ const STRINGS = {
       idle: 'простаивает', stale: 'устарело', noData: 'нет данных', skipped: 'Пропущено', empty: 'Дочерних эпиков пока нет.', more: 'ещё', agents: 'агенты',
       opened: 'Панель флота открыта.', closed: 'Панель флота закрыта.', notMaster: 'Эта сессия не мастер флота: панели флота нет.',
       questions: 'Вопросы: /marvin-questions.',
+      sub: 'Подсессии', units: 'юниты', unit: 'подсессия', ram: 'ОЗУ', over: 'сверх бюджета',
     },
     detail: {
       details: 'Подробнее', hide: 'Скрыть', task: 'Задача', dispatch: 'Запуск', gate: 'Гейт', persona: 'Персона', model: 'Модель',
@@ -98,6 +103,7 @@ const STRINGS = {
       idle: 'פנוי', stale: 'לא עדכני', noData: 'אין נתונים', skipped: 'דולגו', empty: 'עדיין אין אפיקים בצי.', more: 'עוד', agents: 'סוכנים',
       opened: 'חלונית הצי נפתחה.', closed: 'חלונית הצי נסגרה.', notMaster: 'הסשן הזה אינו מאסטר של צי: אין תצוגת צי.',
       questions: 'השאלות: ‎/marvin-questions.',
+      sub: 'תת-סשנים', units: 'יחידות', unit: 'תת-סשן', ram: 'זיכרון', over: 'מעל התקציב',
     },
     detail: {
       details: 'פרטים', hide: 'הסתרה', task: 'משימה', dispatch: 'שיגור', gate: 'שער', persona: 'פרסונה', model: 'מודל',
@@ -122,6 +128,13 @@ export const setLang = (l: Lang): void => {
   lang = l
 }
 export const tr = () => STRINGS[lang]
+
+/**
+ * The fleet pane's title: `Sub-sessions · <milestone>` under `mode=sub` (the milestone from
+ * this session's own flow; the word alone without one), `Fleet` otherwise.
+ */
+export const fleetTitle = (f: Pick<Fleet, 'mode'>, milestone: string): string =>
+  f.mode === 'sub' ? [tr().fleet.sub, milestone].filter(Boolean).join(' · ') : tr().fleet.pane
 
 // Hebrew draws every row mirrored: crab and title on the right, numbers on the left.
 export const isRtl = (): boolean => lang === 'he'

@@ -137,11 +137,48 @@ export type Snapshot = {
   blocked?: string
 }
 
-/** One child epic as a fleet master sees it: no data (`snapshot` null) when the marker has no status file. */
-export type FleetRow = { epic: string; snapshot: Snapshot | null; stale: boolean; questions: number }
+/** One worktree's labelled Docker memory, as the resource gate measured it. */
+export type WorktreeRam = { mb: number; pct: number; over: boolean }
 
-/** The master's view of its children, polled every 5 s; `dropped` names what failed a guard, once each. */
-export type Fleet = { isMaster: boolean; rows: FleetRow[]; dropped: string[]; expanded: string | null }
+/**
+ * The resource gate's snapshot, `<main checkout's git-dir>/marvin-resource.json` (marvin's
+ * `marvin-resource-gate.sh` writes it; the mod only reads it). Checked field by field, every
+ * string clipped to 120; `since` in seconds, `updated` in epoch ms.
+ */
+export type Ram = {
+  v: 1
+  updated: number
+  floor_pct: number
+  run_max_pct: number
+  host: { total_mb: number; free_mb: number; free_pct: number }
+  vm: { total_mb: number; free_mb: number; free_pct: number } | null
+  queue: { holder: { project: string; worktree: string; cmd: string; since: number } | null; waiters: number }
+  slots: number
+  stacks: { project: string; owner: string; since: number }[]
+  worktrees: ({ project: string; owner: string } & WorktreeRam)[]
+}
+
+/**
+ * One child epic (fleet) or unit (sub-session) as its master sees it: no data (`snapshot` null)
+ * when the marker has no status file; `ram` the gate's reading for its worktree, when there is one.
+ */
+export type FleetRow = { epic: string; snapshot: Snapshot | null; stale: boolean; questions: number; ram?: WorktreeRam }
+
+/**
+ * The master's view of its children, polled every 5 s; `dropped` names what failed a guard, once
+ * each. `mode` is the master marker's (`sub` for sub-sessions); `ram` the gate's snapshot, null
+ * when there is none (the RAM column hidden); `unitKeys` every unit seen this session under
+ * `mode=sub`, so a merged unit whose worktree is gone still counts as a unit on the band.
+ */
+export type Fleet = {
+  isMaster: boolean
+  rows: FleetRow[]
+  dropped: string[]
+  expanded: string | null
+  mode: 'fleet' | 'sub'
+  ram: Ram | null
+  unitKeys: string[]
+}
 
 /** The main loop as the status file reports it: context fill, a turn in progress, a blocking prompt. */
 export type MainLoop = { ctxPct: number; isBusy: boolean; blocked: string | null; blockedBy: 'question' | 'permission' | null }
