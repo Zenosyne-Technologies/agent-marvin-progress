@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0] — 2026-12-03
+
+### Added
+- The sub-session view, for marvin 0.50.0's sub-session mode (the role marker's exact `mode=sub` line; no `mode` line or any other value is fleet). The fleet pane is titled `Sub-sessions · <milestone>` (ru `Подсессии`, he `תת-סשנים`), a row per unit, the milestone from the orchestrator's own flow; its buttons read **Sub-sessions** and the band's segment `Sub-sessions 3 · 5/9`.
+- A RAM column per row, read from the resource gate's snapshot (`<main checkout's git-dir>/marvin-resource.json`; the mod never runs the gate): the unit's worktree memory and share of the host, `⚠` past the run budget, `RAM –` with nothing measured. Guarded (no link, at most 64 KiB, `v: 1`, every field checked, strings clipped); without a valid snapshot the column is hidden.
+- In the orchestrator's agents pane, each unit's running agents under a heading per unit, after its own runs; finished runs left out. Read from the unit's status file, never shown to the model.
+- On the band, `units x/y` before the orchestrator's own task count: a task keyed by a unit's epic is a unit, and stays one once its worktree is swept.
+
+### Changed
+- `hooks/kit-contract.ts` re-vendored from marvin's `contract.ts` (kit commit `dacc6b5`): `MARKER_MODES` and `SUB_PANE_TITLE`.
+
 ## [0.3.2] — 2026-12-02
 
 ### Changed

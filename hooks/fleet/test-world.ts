@@ -89,9 +89,9 @@ export const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
   ...over,
 })
 
-/** A child worktree's admin folder: its marker, and its status file unless null. */
-export function child(fs: FakeFs, name: string, epic: string, s: Snapshot | null | string): void {
-  fs.put(`${WT}/${name}/marvin-fleet`, `role=child\nepic=${epic}\n`)
+/** A child worktree's admin folder: its marker (`mode=sub` for a sub-session), and its status file unless null. */
+export function child(fs: FakeFs, name: string, epic: string, s: Snapshot | null | string, mode?: 'sub'): void {
+  fs.put(`${WT}/${name}/marvin-fleet`, `role=child\nepic=${epic}\n${mode ? `mode=${mode}\n` : ''}`)
   if (s !== null) fs.put(`${WT}/${name}/marvin-progress.json`, typeof s === 'string' ? s : JSON.stringify(s))
 }
 
@@ -103,17 +103,45 @@ export function child(fs: FakeFs, name: string, epic: string, s: Snapshot | null
 export const questionsRead = (questions: unknown, shape: string = QUESTIONS_SHAPE) =>
   questions === undefined ? { version: 0 } : { value: { shape, value: questions }, version: 1 }
 
-export type Opts = { role?: 'master' | 'child' | null; questions?: unknown; mvFails?: boolean; opened?: string[]; cwd?: string }
+/** The gate's snapshot (marvin-resource-gate.sh's `marvin-resource.json`), `over` changing any field. */
+export const ramSnap = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  v: 1,
+  updated: NOW,
+  floor_pct: 15,
+  run_max_pct: 10,
+  host: { total_mb: 16384, free_mb: 6553, free_pct: 40 },
+  vm: { total_mb: 8192, free_mb: 4096, free_pct: 50 },
+  queue: { holder: { project: 'repo', worktree: 'AOS-1-parser', cmd: 'npm test', since: 42 }, waiters: 1 },
+  slots: 1,
+  stacks: [{ project: 'repo', owner: 'AOS-2-cli', since: 300 }],
+  // AOS-10's worktree first: a bare prefix match would give it to AOS-1. Another project on this
+  // machine (`kit`, the same tracker prefix) has worktrees for AOS-1 and AOS-3: never this repo's.
+  worktrees: [
+    { project: 'kit', owner: 'AOS-1-parser', mb: 5000, pct: 30, over: true },
+    { project: 'kit', owner: 'AOS-3-docs', mb: 700, pct: 4, over: false },
+    { project: 'repo', owner: 'AOS-10-other', mb: 999, pct: 6, over: false },
+    { project: 'repo', owner: 'AOS-1-parser', mb: 812, pct: 4, over: false },
+    { project: 'repo', owner: 'AOS-2-cli', mb: 2400, pct: 14, over: true },
+    { project: 'repo', owner: 'main', mb: 300, pct: 1, over: false },
+  ],
+  ...over,
+})
+
+/** The gate's snapshot in the main checkout's git-dir. */
+export const RESOURCE = `${ROOT}/.git/marvin-resource.json`
+
+export type Opts = { role?: 'master' | 'child' | null; mode?: 'sub'; questions?: unknown; mvFails?: boolean; opened?: string[]; titles?: string[]; cwd?: string; lang?: string }
 
 /** A Marvin session in the main checkout at /repo, its own marker as `role` says. */
 export function world(on: On, fs: FakeFs, opts: Opts = {}) {
   const clock = mock.clock(on, { now: NOW })
   mock.store(on)
-  mock.env(on, { HOME: '/nowhere', LANG: 'en_US.UTF-8' })
+  mock.env(on, { HOME: '/nowhere', LANG: opts.lang ?? 'en_US.UTF-8' })
   fs.put(`${ROOT}/.marvin/agents/briefing.md`, BRIEFING)
   fs.put(`${ROOT}/.git/HEAD`, 'ref: refs/heads/develop\n')
-  if (opts.role === 'master') fs.put(`${ROOT}/.git/marvin-fleet`, 'role=master\n')
-  if (opts.role === 'child') fs.put(`${ROOT}/.git/marvin-fleet`, 'role=child\nepic=AOS-99\n')
+  const mode = opts.mode ? `mode=${opts.mode}\n` : ''
+  if (opts.role === 'master') fs.put(`${ROOT}/.git/marvin-fleet`, `role=master\n${mode}`)
+  if (opts.role === 'child') fs.put(`${ROOT}/.git/marvin-fleet`, `role=child\nepic=AOS-99\n${mode}`)
   on('settings.read', async () => ({ value: {} }) as never)
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: opts.cwd ?? ROOT }) as never)
@@ -123,6 +151,7 @@ export function world(on: On, fs: FakeFs, opts: Opts = {}) {
   on('command.register', () => ({ value: {} }) as never)
   on('ui.open', (_$, e) => {
     opts.opened?.push(e.id)
+    opts.titles?.push(e.title ?? '')
     return { value: { isPlaced: true } }
   })
   on('ui.render', () => ({ type: 'engine', ref: 0 }) as never)

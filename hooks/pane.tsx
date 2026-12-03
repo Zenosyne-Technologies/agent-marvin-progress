@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Elements, On } from 'claude-code'
 
-import type { AgentRun, Flow, Panel, PlannedTask } from '../types'
+import type { AgentRun, FleetRow, Flow, Panel, PlannedTask } from '../types'
 import { STATUS_GLYPH, cells, ctxBar, ctxOf, elapsed, fmtCost, fmtTime, fmtTokens, progressOf } from './draw'
 import { tierColor } from './avatar'
 import { glyphOf } from './costumes'
@@ -10,11 +10,14 @@ import { PLANNED_H, agentSvg, avatarOfRun, compactSvg, drawerSvg, fitMeta, group
 import { detailCard, detailRows, isOpenRun, toggleRun } from './detail'
 import type { DetailRow } from './detail'
 import { totalLabel } from './pricing'
-import { FLEET_DEFAULT, PANEL_DEFAULT, PRICING_DEFAULT, isRtl, refreshRegistry, tierOfRun, tierWord, tr } from './state'
+import { FLEET_DEFAULT, PANEL_DEFAULT, PRICING_DEFAULT, fleetTitle, isRtl, refreshRegistry, tierOfRun, tierWord, tr } from './state'
 
 // The agents pane: Running, Planned and Done (collapsible). Marvin runs group under their
 // issue key with the key's gate strip; a `marvin:*` run with no own run path groups as
-// unlinked under its tier; any other subagent is listed as it is, with no group.
+// unlinked under its tier; any other subagent is listed as it is, with no group. Under
+// `mode=sub` the orchestrator's Running section adds, after its own runs, each unit's live
+// runs under a heading per unit, read from the unit's status file: drawn as data, read-only,
+// never shown to the model.
 
 const flow = atom({ plugin: 'marvin-progress', key: 'flow' } as const, null)
 const agents = atom({ plugin: 'marvin-progress', key: 'agents' } as const, [])
@@ -46,6 +49,17 @@ const groupsOf = (runs: readonly AgentRun[], all: readonly AgentRun[], f: Flow |
   }
   return [...out.values()]
 }
+
+/** Each unit's running runs (its status file's newest 30), a group per unit that has any, in the rows' order. */
+export function unitGroups(rows: readonly FleetRow[]): { key: string; runs: AgentRun[] }[] {
+  return rows.flatMap(r => {
+    const runs = (r.snapshot?.agents ?? []).filter(a => a.status === 'running').reverse()
+    return runs.length ? [{ key: r.epic, runs }] : []
+  })
+}
+
+/** A unit's heading: `AOS-12 · Parser unit · sub-session`. */
+const unitHead = (r: FleetRow | undefined, key: string): string => [key, r?.snapshot?.epic?.title, tr().fleet.unit].filter(Boolean).join(' · ')
 
 const plannedOf = (f: Flow | null, list: readonly AgentRun[]): PlannedTask[] => {
   if (!f || f.isFinished) return []
@@ -167,10 +181,18 @@ export function registerPane(on: On): void {
     const title = f ? flowTitle(f) : ''
 
     // In a fleet master the header toggles between this session and the fleet (its own pane).
-    const isMaster = (await read($, fleet)).isMaster
+    const fl = await read($, fleet)
+    const isMaster = fl.isMaster
+    const fleetWord = fl.mode === 'sub' ? s.fleet.sub : s.fleet.pane
+    // Under `mode=sub`: each unit's live runs, after this session's own.
+    const units = isMaster && fl.mode === 'sub' ? unitGroups(fl.rows) : []
+    const rowOfUnit = (key: string) => fl.rows.find(r => r.epic === key)
+    const unitAt = (key: string) => rowOfUnit(key)?.snapshot?.updated ?? at
+    const unitRuns = units.reduce((n, u) => n + u.runs.length, 0)
+    const openFleet = () => $.ui.open({ id: 'marvin-fleet', title: fleetTitle(fl, f?.milestone ?? '') }).then(() => undefined)
     const toggleCompact = (
       <Box key="tools" flexDirection="row" gap={1}>
-        {isMaster ? <Button key="marvin-view-fleet" label={s.fleet.pane} plain onPress={() => $.ui.open({ id: 'marvin-fleet', title: s.fleet.pane }).then(() => undefined)} /> : null}
+        {isMaster ? <Button key="marvin-view-fleet" label={fleetWord} plain onPress={openFleet} /> : null}
         <Button key="compact" label={p.isCompact ? s.expand : s.collapse} plain onPress={() => update($, panel, prev => ({ ...prev, isCompact: !prev.isCompact }))} />
         {/* The cost tile says only "Cost (est.)"; which rates priced it reads here. */}
         {e.surface === 'desktop' && !p.isCompact ? <Text dimColor wrap="truncate-end">{label}</Text> : null}
@@ -184,7 +206,7 @@ export function registerPane(on: On): void {
         onPress={() => update($, panel, prev => ({ ...prev, isDoneCollapsed: !prev.isDoneCollapsed }))}
       />
     )
-    const isEmpty = list.length === 0 && planned.length === 0
+    const isEmpty = list.length === 0 && planned.length === 0 && unitRuns === 0
     const summary = `≈${fmtCost(t.cost)} ${label}, ${fmtTokens(t.tokens)} ${s.tokensWord}, ${fmtTime(t.time)}`
     // A group's head: its key and title, then its gate strip, as text on both surfaces.
     const head = (g: Group) =>
@@ -213,7 +235,7 @@ export function registerPane(on: On): void {
       // The controls on their own line, at the trailing edge: Collapse (and Fleet in a master).
       const toolbar = (
         <Box key="tools" flexDirection={isRtl() ? 'row-reverse' : 'row'} justifyContent="flex-end" gap={1}>
-          {isMaster ? <Button key="marvin-view-fleet" label={s.fleet.pane} plain onPress={() => $.ui.open({ id: 'marvin-fleet', title: s.fleet.pane }).then(() => undefined)} /> : null}
+          {isMaster ? <Button key="marvin-view-fleet" label={fleetWord} plain onPress={openFleet} /> : null}
           <Button key="compact" label={p.isCompact ? s.expand : s.collapse} plain onPress={() => update($, panel, prev => ({ ...prev, isCompact: !prev.isCompact }))} />
         </Box>
       )
@@ -269,8 +291,16 @@ export function registerPane(on: On): void {
           />
           {toolbar}
           {isEmpty && <Text dimColor>{s.empty}</Text>}
-          {running.length > 0 && section('sec-running', `${s.running} · ${running.length}`)}
+          {running.length + unitRuns > 0 && section('sec-running', `${s.running} · ${running.length + unitRuns}`)}
           {runGroups.flatMap(g => [headOf(g), ...g.runs.map(a => rowOf(a, s.isRunning))])}
+          {units.flatMap(u => [
+            <Box key={`unit-h-${u.key}`} marginTop={1}>
+              <Text bold wrap="truncate-end">
+                {unitHead(rowOfUnit(u.key), u.key)}
+              </Text>
+            </Box>,
+            ...u.runs.map(a => <Svg key={`unit-run-${u.key}-${a.id}`} source={agentSvg(W, a, unitAt(u.key))} alt={rowAlt(a, unitAt(u.key), s.isRunning)} width={W} height={runHeight(a)} />),
+          ])}
           {planned.length > 0 && section('sec-planned', `${s.planned} · ${planned.length}`)}
           {planned.map(pl => (
             <Svg key={`plan-${pl.key}`} source={plannedSvg(W, pl)} alt={`${pl.key} ${pl.title}: ${plannedHead(pl)}, ${s.isPlanned}`} width={W} height={PLANNED_H} />
@@ -316,8 +346,18 @@ export function registerPane(on: On): void {
         ) : (
           <Box flexDirection="column" marginTop={1}>
             {isEmpty && <Text dimColor>{s.empty}</Text>}
-            {running.length > 0 && <Text dimColor>{`${s.running} · ${running.length}`}</Text>}
+            {running.length + unitRuns > 0 && <Text dimColor>{`${s.running} · ${running.length + unitRuns}`}</Text>}
             {runGroups.flatMap(g => [head(g), ...g.runs.map(row)])}
+            {units.flatMap(u => [
+              <Text key={`unit-h-${u.key}`} bold wrap="truncate-end">
+                {unitHead(rowOfUnit(u.key), u.key)}
+              </Text>,
+              ...u.runs.map(a => (
+                <Box key={`unit-run-${u.key}-${a.id}`} flexDirection="column">
+                  {runRow(ui as Ink, a, unitAt(u.key), barW, { cols })}
+                </Box>
+              )),
+            ])}
             {planned.length > 0 && <Text dimColor>{`${s.planned} · ${planned.length}`}</Text>}
             {planned.map(pl => {
               const tier = plannedTier(pl)
