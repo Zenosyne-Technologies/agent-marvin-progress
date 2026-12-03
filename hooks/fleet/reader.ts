@@ -134,11 +134,18 @@ export async function readResource($: EngineInterface, root: string): Promise<Ra
   }
 }
 
-/** Each row with its worktree's reading: the snapshot's worktree whose owner starts with `<epic>-` (a sub-session's `<KEY>-<slug>`). */
-export function withRam(rows: readonly FleetRow[], ram: Ram | null): FleetRow[] {
+/** The gate's project name for a main checkout: the basename of its directory (the gate's `basename "$ROOT"`). */
+export const projectOf = (root: string): string => root.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) ?? ''
+
+/**
+ * Each row with its worktree's reading: the snapshot's worktree of THIS project (`project`, the
+ * main checkout's basename: the gate's list is machine-wide, and two repos may share a tracker
+ * prefix) whose owner starts with `<epic>-` (a sub-session's `<KEY>-<slug>`).
+ */
+export function withRam(rows: readonly FleetRow[], ram: Ram | null, project: string): FleetRow[] {
   return rows.map(r => {
     const row: FleetRow = { epic: r.epic, snapshot: r.snapshot, stale: r.stale, questions: r.questions }
-    const w = ram?.worktrees.find(t => t.owner.startsWith(`${r.epic}-`))
+    const w = project ? ram?.worktrees.find(t => t.project === project && t.owner.startsWith(`${r.epic}-`)) : undefined
     return w ? { ...row, ram: { mb: w.mb, pct: w.pct, over: w.over } } : row
   })
 }
@@ -274,7 +281,7 @@ async function poll($: EngineInterface): Promise<void> {
       // Under `mode=sub` every unit seen stays one for the band, its worktree swept or not.
       const seen = mode === 'sub' && f.mode === 'sub' ? (f.unitKeys ?? []) : []
       const unitKeys = mode === 'sub' ? [...new Set([...seen, ...got.rows.map(r => r.epic)])].slice(-MAX_UNITS) : []
-      return { ...f, isMaster: true, rows: withRam(got.rows, ram), dropped: got.dropped, mode, ram, unitKeys }
+      return { ...f, isMaster: true, rows: withRam(got.rows, ram, projectOf(root)), dropped: got.dropped, mode, ram, unitKeys }
     })
     if (!isAutoOpened) {
       isAutoOpened = true

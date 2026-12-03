@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { STALE_MS, checkSnapshot, readFleet, readResource, withRam } from './reader'
+import { STALE_MS, checkSnapshot, projectOf, readFleet, readResource, withRam } from './reader'
 import { newWriter, writeSnapshotTo } from './writer'
 import type { AgentRun } from '../../types'
 import { FakeFs, NOW, RESOURCE, ROOT, WT, child, questionsRead, ramSnap, snap, standIn } from './test-world'
@@ -193,13 +193,24 @@ test('resource: valid snapshot → ram per row', async () => {
   expect(ram).toMatchObject({ v: 1, floor_pct: 15, host: { free_pct: 40 }, vm: { free_pct: 50 }, queue: { waiters: 1 }, slots: 1 })
   const { rows } = await readFleet(standIn(fs), ROOT)
   // A row's worktree is the one whose owner starts with `<epic>-`: AOS-10's is not AOS-1's, `main` is no unit's.
-  expect(withRam(rows, ram).map(r => [r.epic, r.ram ?? null])).toEqual([
+  // Only this project's worktrees (the main checkout's basename, `repo`): `kit`'s AOS-1 and AOS-3 are another repo's.
+  expect(projectOf(ROOT)).toBe('repo')
+  expect(projectOf('/Users/me/Dev/agent-marvin-progress/')).toBe('agent-marvin-progress')
+  expect(withRam(rows, ram, projectOf(ROOT)).map(r => [r.epic, r.ram ?? null])).toEqual([
     ['AOS-1', { mb: 812, pct: 4, over: false }],
     ['AOS-2', { mb: 2400, pct: 14, over: true }],
     ['AOS-3', null],
   ])
   // No snapshot: no row carries RAM.
-  expect(withRam(rows, null).every(r => r.ram === undefined)).toBe(true)
+  // The same owners under the other project: that project's readings, never mixed.
+  expect(withRam(rows, ram, 'kit').map(r => [r.epic, r.ram?.mb ?? null])).toEqual([
+    ['AOS-1', 5000],
+    ['AOS-2', null],
+    ['AOS-3', 700],
+  ])
+  // No project known, or no snapshot: no row carries RAM.
+  expect(withRam(rows, ram, '').every(r => r.ram === undefined)).toBe(true)
+  expect(withRam(rows, null, 'repo').every(r => r.ram === undefined)).toBe(true)
   // A Docker-less host: no VM, nothing measured, still a reading.
   fs.put(RESOURCE, JSON.stringify(ramSnap({ vm: null, queue: { holder: null, waiters: 0 }, stacks: [], worktrees: [] })))
   expect(await readResource(standIn(fs), ROOT)).toMatchObject({ vm: null, queue: { holder: null }, worktrees: [] })

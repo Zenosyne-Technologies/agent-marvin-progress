@@ -271,7 +271,8 @@ test('pane: RAM column hidden without a snapshot', async ($, on) => {
     const out = await drawn($, surface, PANE)
     expect(out).toContain('RAM 812 MB 4%')
     expect(out).toContain('RAM 2.3 GB 14% ⚠') // over resource_run_max_pct: flagged, never held
-    expect(out).toContain('RAM –') // a unit with no stack measured
+    expect(out).toContain('RAM –') // a unit with no stack measured (another project's AOS-3 is not it)
+    expect(out).not.toContain('4.9 GB') // another project's AOS-1 worktree, same key: never this row's
   }
   // A snapshot that fails its guard hides the column again.
   fs.put(RESOURCE, JSON.stringify(ramSnap({ v: 2 })))

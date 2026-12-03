@@ -114,8 +114,11 @@ export const ramSnap = (over: Record<string, unknown> = {}): Record<string, unkn
   queue: { holder: { project: 'repo', worktree: 'AOS-1-parser', cmd: 'npm test', since: 42 }, waiters: 1 },
   slots: 1,
   stacks: [{ project: 'repo', owner: 'AOS-2-cli', since: 300 }],
-  // AOS-10's worktree first: a bare prefix match would give it to AOS-1.
+  // AOS-10's worktree first: a bare prefix match would give it to AOS-1. Another project on this
+  // machine (`kit`, the same tracker prefix) has worktrees for AOS-1 and AOS-3: never this repo's.
   worktrees: [
+    { project: 'kit', owner: 'AOS-1-parser', mb: 5000, pct: 30, over: true },
+    { project: 'kit', owner: 'AOS-3-docs', mb: 700, pct: 4, over: false },
     { project: 'repo', owner: 'AOS-10-other', mb: 999, pct: 6, over: false },
     { project: 'repo', owner: 'AOS-1-parser', mb: 812, pct: 4, over: false },
     { project: 'repo', owner: 'AOS-2-cli', mb: 2400, pct: 14, over: true },
