@@ -138,14 +138,29 @@ export async function readResource($: EngineInterface, root: string): Promise<Ra
 export const projectOf = (root: string): string => root.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) ?? ''
 
 /**
+ * A name as the gate's `lbl` writes it into the snapshot: the UTF-8 bytes, the first 64, every byte outside
+ * `[A-Za-z0-9._-]` as `_` (byte-wise: `é` is two bytes, so `__`), `-` when nothing is left.
+ */
+export function gateLabel(s: string): string {
+  let out = ''
+  for (const b of new TextEncoder().encode(s).slice(0, 64)) {
+    const c = String.fromCharCode(b)
+    out += b < 128 && /[A-Za-z0-9._-]/.test(c) ? c : '_'
+  }
+  return out || '-'
+}
+
+/**
  * Each row with its worktree's reading: the snapshot's worktree of THIS project (`project`, the
- * main checkout's basename: the gate's list is machine-wide, and two repos may share a tracker
- * prefix) whose owner starts with `<epic>-` (a sub-session's `<KEY>-<slug>`).
+ * main checkout's basename, normalised as the gate does (`gateLabel`): the gate's list is machine-wide, and
+ * two repos may share a tracker prefix) whose owner starts with `<epic>-` (a sub-session's `<KEY>-<slug>`).
  */
 export function withRam(rows: readonly FleetRow[], ram: Ram | null, project: string): FleetRow[] {
   return rows.map(r => {
     const row: FleetRow = { epic: r.epic, snapshot: r.snapshot, stale: r.stale, questions: r.questions }
-    const w = project ? ram?.worktrees.find(t => t.project === project && t.owner.startsWith(`${r.epic}-`)) : undefined
+    const label = gateLabel(project)
+    const prefix = gateLabel(`${r.epic}-`)
+    const w = project ? ram?.worktrees.find(t => t.project === label && t.owner.startsWith(prefix)) : undefined
     return w ? { ...row, ram: { mb: w.mb, pct: w.pct, over: w.over } } : row
   })
 }

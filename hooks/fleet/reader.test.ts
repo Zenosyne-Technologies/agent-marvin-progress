@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { STALE_MS, checkSnapshot, projectOf, readFleet, readResource, withRam } from './reader'
+import { STALE_MS, checkSnapshot, gateLabel, projectOf, readFleet, readResource, withRam } from './reader'
 import { newWriter, writeSnapshotTo } from './writer'
 import type { AgentRun } from '../../types'
 import { FakeFs, NOW, RESOURCE, ROOT, WT, child, questionsRead, ramSnap, snap, standIn } from './test-world'
@@ -253,4 +253,21 @@ test('resource: link, oversize, wrong v, bad field → null', async () => {
     { worktrees: Array.from({ length: 201 }, (_, i) => ({ project: 'p', owner: `o${i}`, mb: 1, pct: 1, over: false })) },
   ])
     expect(await at(put(ramSnap(bad)))).toBeNull()
+})
+
+test('gateLabel: the gate\'s lbl — 64 bytes of [A-Za-z0-9._-], else _, - when empty', () => {
+  expect(gateLabel('My Project')).toBe('My_Project')
+  expect(gateLabel('café')).toBe('caf__')
+  expect(gateLabel('a'.repeat(70))).toBe('a'.repeat(64))
+  expect(gateLabel('é'.repeat(40))).toBe('_'.repeat(64))
+  expect(gateLabel('')).toBe('-')
+  expect(gateLabel('plain-name_1.0')).toBe('plain-name_1.0')
+})
+
+test('withRam: a snapshot row the gate normalised matches the raw project name', () => {
+  const rows = [{ epic: 'AOS-1', snapshot: null, stale: false, questions: 0 }] as never
+  const row = { project: 'My_Project', owner: 'AOS-1-parser', mb: 900, pct: 5, over: false }
+  const ram = { ...ramSnap(), worktrees: [row] } as never
+  expect(withRam(rows, ram, projectOf('/x/My Project')).map(r => r.ram ?? null)).toEqual([{ mb: 900, pct: 5, over: false }])
+  expect(withRam(rows, ram, 'MyProject').map(r => r.ram ?? null)).toEqual([null])
 })
